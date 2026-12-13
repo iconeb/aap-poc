@@ -1,0 +1,53 @@
+---
+# Pre/post-update check: httpd service state on the host, and HTTP
+# reachability of the web server from the execution environment.
+# Override any default with extra vars or an AAP survey, for example:
+#   -e web_scheme=https -e web_port=443 -e web_path=/health
+- name: Check httpd status and web server reachability
+  hosts: all
+  gather_facts: false
+  become: true
+  become_method: ansible.builtin.sudo
+  become_user: root
+
+  vars:
+    httpd_service: httpd.service
+    web_scheme: http
+    web_port: 80
+    web_path: /
+    web_expected_status: [200]
+    web_timeout: 10
+    web_validate_certs: true
+    # FQDN from inventory so name-based vhosts and TLS certificates match.
+    web_url: "{{ web_scheme }}://{{ inventory_hostname }}:{{ web_port }}{{ web_path }}"
+
+  tasks:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Confirm that httpd is installed, running and enabled
+      ansible.builtin.assert:
+        that:
+          - httpd_service in ansible_facts.services
+          - ansible_facts.services[httpd_service].state == "running"
+          - ansible_facts.services[httpd_service].status == "enabled"
+        success_msg: "{{ httpd_service }} is running and enabled."
+        fail_msg: >-
+          {{ httpd_service }} state={{ ansible_facts.services[httpd_service].state | default('not installed') }}
+          status={{ ansible_facts.services[httpd_service].status | default('n/a') }}
+
+    - name: Request the web server from the execution environment
+      ansible.builtin.uri:
+        url: "{{ web_url }}"
+        method: GET
+        status_code: "{{ web_expected_status }}"
+        timeout: "{{ web_timeout }}"
+        validate_certs: "{{ web_validate_certs }}"
+        follow_redirects: none
+      delegate_to: localhost
+      become: false
+      register: web_response
+
+    - name: Report the web server response
+      ansible.builtin.debug:
+        msg: "{{ web_url }} returned HTTP {{ web_response.status }} in {{ web_response.elapsed }}s."

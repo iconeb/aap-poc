@@ -1,0 +1,11 @@
+# ansible-builder scratch content (regenerated from ee/execution-environment.yml)
+ee/context/
+
+# EE image artifacts
+*.tar
+*.tar.sha256
+
+# Python
+__pycache__/
+*.pyc
+*.retry

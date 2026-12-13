@@ -1,0 +1,23 @@
+---
+- name: Test Ansible connectivity and sudo
+  hosts: all
+  gather_facts: false
+  become: true
+  become_method: ansible.builtin.sudo
+  become_user: root
+
+  tasks:
+    - name: Test Ansible connectivity with privilege escalation
+      ansible.builtin.ping:
+
+    - name: Get the effective user ID
+      ansible.builtin.command: id -u
+      register: effective_uid
+      changed_when: false
+
+    - name: Confirm that tasks run as root
+      ansible.builtin.assert:
+        that:
+          - effective_uid.stdout | trim == "0"
+        success_msg: "Connectivity works and the effective user is root."
+        fail_msg: "The effective user is not root."

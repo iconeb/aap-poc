@@ -1,0 +1,410 @@
+---
+# Create the AAP job templates and workflow job templates for the demo.
+#
+# What it creates (idempotently, state: present — safe to re-run):
+#   - 11 job templates, all on the ee-sat-vmware-win execution environment:
+#     Satellite host maintenance, vCenter snapshot/restore, ESXi report/baseline.
+#   - 4 workflow job templates: simple Linux update, Linux update with
+#     snapshot rollback, Windows update with snapshot rollback, ESXi baseline.
+#   The vCenter VM lifecycle playbooks (check.yml, create_vm.yaml, snapshot.yml,
+#   delete.yml) are out of scope: no job templates are created for them.
+#
+# The AAP project, inventories and credentials must already exist (created
+# via the UI). They are referenced by name and can be overridden with -e.
+#
+# Run from a machine that has the ansible.controller collection installed and
+# network access to the controller. The controller URL and OAuth2 token come
+# from environment variables or extra vars — never hardcode a token here:
+#
+#   ansible-galaxy collection install ansible.controller
+#   export CONTROLLER_HOST=https://aap.example.com CONTROLLER_OAUTH_TOKEN=<token>
+#   ansible-playbook setup/configure_templates.yaml
+#
+#   # or pass the connection explicitly instead of environment variables:
+#   ansible-playbook setup/configure_templates.yaml \
+#     -e controller_hostname=https://aap.example.com \
+#     -e controller_oauthtoken=<token>
+#
+#   # adjust resource names, e.g.:
+#   ansible-playbook setup/configure_templates.yaml \
+#     -e project_name=demo -e inventory_satellite=Satellite -e ee_name=ee-custom
+- name: Create the AAP job templates and workflows
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  # Every var below can be overridden with -e.
+  vars:
+    # Controller connection. Leave empty to fall back to the environment
+    # variables CONTROLLER_HOST and CONTROLLER_OAUTH_TOKEN.
+    controller_hostname: ""          # e.g. https://aap.example.com
+    controller_oauthtoken: ""        # OAuth2 personal access token
+    controller_validate_certs: true  # false for a self-signed controller cert
+
+    # Connection settings handed to the controller modules. An empty module
+    # parameter would override the collection's environment fallback, so an
+    # empty var above is replaced by its environment variable here
+    # (default(..., true) also catches the empty string).
+    controller_host: "{{ controller_hostname | default(lookup('ansible.builtin.env', 'CONTROLLER_HOST'), true) }}"
+    controller_token: "{{ controller_oauthtoken | default(lookup('ansible.builtin.env', 'CONTROLLER_OAUTH_TOKEN'), true) }}"
+
+    # Shared AAP resources that already exist, referenced by name.
+    organization_name: Default
+    project_name: aap-poc
+    inventory_satellite: Satellite
+    inventory_esxi: Infrastructure
+    ee_name: ee-sat-vmware-win
+    machine_credential: Machine
+    vcenter_credential: VMware vCenter
+    approval_timeout: 3600           # approval node timeout, in seconds
+
+    # Surveys shared by the update job templates and their workflows.
+    survey_packages:
+      name: Packages to update
+      description: Which packages to install or update on the target hosts
+      spec:
+        - question_name: Packages
+          question_description: >-
+            ALL upgrades every installed package; combine with names,
+            e.g. "ALL openssl".
+          required: true
+          type: textarea
+          variable: packages
+          default: ALL
+          choices: ""
+          min: 0
+          max: 1024
+          new_question: true
+
+    survey_win_categories:
+      name: Update categories
+      description: Which Windows update categories to install
+      spec:
+        - question_name: Update categories
+          question_description: >-
+            Comma-separated list, e.g. SecurityUpdates, CriticalUpdates,
+            UpdateRollups, DefinitionUpdates.
+          required: false
+          type: text
+          variable: win_update_categories
+          default: SecurityUpdates, CriticalUpdates
+          choices: ""
+          min: 0
+          max: 1024
+          new_question: true
+
+    # The job templates. `playbook` is the path inside the synced repository.
+    # Keys per entry: name, description, playbook, inventory, credentials,
+    # job_type, extra_vars, ask_variables_on_launch, survey (optional).
+    # The Satellite host-maintenance templates prompt for extra vars on
+    # launch, so workflow surveys and node extra vars (packages, categories,
+    # snapshot_prefix, restore_wait_port, ...) reach the playbooks.
+    job_templates:
+      - name: Hosts · Ping
+        description: Connectivity and sudo check on the Satellite hosts
+        playbook: playbooks/ping.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+
+      - name: httpd · Check
+        description: >-
+          Check that httpd is running and the web server answers; the pre-
+          and post-check of the update workflows
+        playbook: playbooks/check_httpd.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+
+      - name: httpd · Stop
+        description: Stop httpd on the web servers before a package update
+        playbook: playbooks/httpd_service.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        extra_vars:
+          httpd_state: stopped
+        ask_variables_on_launch: true
+
+      - name: httpd · Start
+        description: Start httpd on the web servers after a package update
+        playbook: playbooks/httpd_service.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        extra_vars:
+          httpd_state: started
+        ask_variables_on_launch: true
+
+      - name: Packages · Update
+        description: >-
+          Install or update packages on the Satellite hosts; ALL upgrades
+          every installed package
+        playbook: playbooks/update_packages.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+        survey: "{{ survey_packages }}"
+
+      - name: Windows · Update
+        description: Install Windows updates by category over WinRM; the update step of the Windows rollback workflow
+        playbook: playbooks/update_packages_windows.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+        survey: "{{ survey_win_categories }}"
+
+      - name: vCenter · Snapshot before update
+        description: >-
+          Snapshot the VM behind each targeted host and publish the
+          pre_update_snapshots workflow artifact; never connects to the hosts
+        playbook: playbooks/snapshot_before_update.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+
+      - name: vCenter · Restore snapshot
+        description: >-
+          Roll back the VM behind each targeted host to its pre-update
+          snapshot and wait for the service port; never SSHes to the hosts
+        playbook: playbooks/restore_snapshot.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+
+      - name: ESXi · Report
+        description: Report ESXi host and service state through vCenter; makes no changes
+        playbook: playbooks/esxi_info.yaml
+        inventory: "{{ inventory_esxi }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: run
+
+      - name: ESXi · Baseline check
+        description: Check mode report of which ESXi hosts would change against the service baseline
+        playbook: playbooks/esxi_baseline.yaml
+        inventory: "{{ inventory_esxi }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: check
+
+      - name: ESXi · Baseline apply
+        description: Apply the ESXi service baseline (ntpd on, TSM-SSH off) through vCenter
+        playbook: playbooks/esxi_baseline.yaml
+        inventory: "{{ inventory_esxi }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: run
+
+  # Same connection settings for every controller module in this play.
+  module_defaults:
+    group/ansible.controller.controller:
+      controller_host: "{{ controller_host }}"
+      aap_token: "{{ controller_token }}"
+      validate_certs: "{{ controller_validate_certs }}"
+
+  tasks:
+    - name: Check that the controller connection is configured
+      ansible.builtin.assert:
+        that:
+          - controller_host | length > 0
+          - controller_token | length > 0
+        fail_msg: >-
+          No controller connection configured. Export CONTROLLER_HOST and
+          CONTROLLER_OAUTH_TOKEN, or pass
+          -e controller_hostname=<url> -e controller_oauthtoken=<token>.
+        quiet: true
+
+    - name: Create the job templates
+      ansible.controller.job_template:
+        name: "{{ item.name }}"
+        description: "{{ item.description }}"
+        organization: "{{ organization_name }}"
+        job_type: "{{ item.job_type }}"
+        inventory: "{{ item.inventory }}"
+        project: "{{ project_name }}"
+        playbook: "{{ item.playbook }}"
+        execution_environment: "{{ ee_name }}"
+        credentials: "{{ item.credentials }}"
+        extra_vars: "{{ item.extra_vars | default(omit) }}"
+        ask_variables_on_launch: "{{ item.ask_variables_on_launch | default(false) }}"
+        survey_enabled: "{{ item.survey is defined }}"
+        survey_spec: "{{ item.survey | default(omit) }}"
+        state: present
+      loop: "{{ job_templates }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Create the workflow for the simple Linux web server update
+      ansible.controller.workflow_job_template:
+        name: Linux · Update web server
+        description: Use case a — pre-check, package update and post-check on the web servers
+        organization: "{{ organization_name }}"
+        inventory: "{{ inventory_satellite }}"
+        ask_limit_on_launch: true
+        survey_enabled: true
+        survey_spec: "{{ survey_packages }}"
+        state: present
+        workflow_nodes:
+          - identifier: pre_check
+            unified_job_template:
+              name: httpd · Check
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: update
+          - identifier: update
+            unified_job_template:
+              name: Packages · Update
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: post_check
+          - identifier: post_check
+            unified_job_template:
+              name: httpd · Check
+              type: job_template
+
+    - name: Create the workflow for the Linux update with rollback
+      ansible.controller.workflow_job_template:
+        name: Linux · Update w/ rollback
+        description: >-
+          Use case b — pre-check, snapshot, package update and post-check,
+          then approval; a denied or timed-out approval restores the snapshot
+        organization: "{{ organization_name }}"
+        inventory: "{{ inventory_satellite }}"
+        ask_limit_on_launch: true
+        survey_enabled: true
+        survey_spec: "{{ survey_packages }}"
+        state: present
+        workflow_nodes:
+          - identifier: pre_check
+            unified_job_template:
+              name: httpd · Check
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: snapshot
+          - identifier: snapshot
+            unified_job_template:
+              name: vCenter · Snapshot before update
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: update
+          - identifier: update
+            unified_job_template:
+              name: Packages · Update
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: post_check
+          - identifier: post_check
+            unified_job_template:
+              name: httpd · Check
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: approval
+          - identifier: approval
+            unified_job_template:
+              name: Approve Linux update
+              description: Verify the web server before the change is kept
+              timeout: "{{ approval_timeout | int }}"
+              type: workflow_approval
+            related:
+              success_nodes: []
+              failure_nodes:
+                - identifier: restore
+          - identifier: restore
+            unified_job_template:
+              name: vCenter · Restore snapshot
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: post_restore
+          - identifier: post_restore
+            unified_job_template:
+              name: httpd · Check
+              type: job_template
+
+    - name: Create the workflow for the Windows update with rollback
+      ansible.controller.workflow_job_template:
+        name: Windows · Update w/ rollback
+        description: >-
+          Use case d — snapshot, Windows updates, then approval; a denied or
+          timed-out approval restores the snapshot
+        organization: "{{ organization_name }}"
+        inventory: "{{ inventory_satellite }}"
+        ask_limit_on_launch: true
+        survey_enabled: true
+        survey_spec: "{{ survey_win_categories }}"
+        state: present
+        workflow_nodes:
+          - identifier: snapshot
+            unified_job_template:
+              name: vCenter · Snapshot before update
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: win_update
+          - identifier: win_update
+            unified_job_template:
+              name: Windows · Update
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: approval
+          - identifier: approval
+            unified_job_template:
+              name: Approve Windows update
+              description: Verify the Windows host before the change is kept
+              timeout: "{{ approval_timeout | int }}"
+              type: workflow_approval
+            related:
+              success_nodes: []
+              failure_nodes:
+                - identifier: restore
+          - identifier: restore
+            unified_job_template:
+              name: vCenter · Restore snapshot
+              type: job_template
+            # Wait on WinRM instead of SSH: port 5985, no banner check.
+            extra_data:
+              restore_wait_port: 5985
+              restore_wait_regex: ""
+            # The restore playbook itself waits for the WinRM port, so no
+            # post-restore check node follows (ping.yaml is Linux-only).
+            related:
+              success_nodes: []
+
+    - name: Create the workflow for the ESXi baseline
+      ansible.controller.workflow_job_template:
+        name: ESXi · Baseline
+        description: Use case e — report the ESXi state, apply the service baseline, report again
+        organization: "{{ organization_name }}"
+        inventory: "{{ inventory_esxi }}"
+        ask_limit_on_launch: true
+        state: present
+        workflow_nodes:
+          - identifier: report
+            unified_job_template:
+              name: ESXi · Report
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: apply
+          - identifier: apply
+            unified_job_template:
+              name: ESXi · Baseline apply
+              type: job_template
+            related:
+              success_nodes:
+                - identifier: report_after
+          - identifier: report_after
+            unified_job_template:
+              name: ESXi · Report
+              type: job_template

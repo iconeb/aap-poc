@@ -1,0 +1,21 @@
+---
+- name: Find the requested VM inside the configured folder
+  vmware.vmware.vm_info:
+    datacenter: "{{ vc_datacenter }}"
+    folder: "{{ vc_folder }}"
+    name: "{{ vm_name }}"
+    validate_certs: true
+  register: vm_lookup
+
+- name: Check that the selected object is the requested VM
+  ansible.builtin.assert:
+    that:
+      - vm_lookup.vms | length == 1
+      - vm_lookup.vms[0].hw_name == vm_name
+      - vm_lookup.vms[0].hw_is_template == false
+      - (vm_lookup.vms[0].hw_folder | trim('/')) == (vc_folder | trim('/'))
+    fail_msg: Expected one VM with this name in the configured folder.
+
+- name: Report the target identity
+  ansible.builtin.debug:
+    msg: "{{ vm_lookup.vms[0].hw_folder }}/{{ vm_name }} | {{ vm_lookup.vms[0].moid }} | {{ vm_lookup.vms[0].hw_power_status }}"

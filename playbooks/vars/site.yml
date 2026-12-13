@@ -1,0 +1,12 @@
+---
+vc_datacenter: DC1
+vc_template_folder: /DC1/vm/Templates
+vc_template: rhel9-cloudinit
+vc_folder: /DC1/vm/AAP-PoC
+vc_resource_pool: AAP-PoC-Pool
+vc_datastore: DS-PoC
+
+# Guest settings for create_vm.yaml (cloud-init).
+vm_domain: example.com                 # FQDN suffix and DNS search domain; empty for none
+vm_admin_user: ansible                 # automation user; matches the AAP Machine credential
+vm_admin_ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReplaceWithTheMachineCredentialPublicKey ansible@aap"

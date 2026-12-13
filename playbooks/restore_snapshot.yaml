@@ -1,0 +1,119 @@
+---
+# Roll back the VM behind every targeted inventory host to its pre-update
+# snapshot: power off, revert, power on, wait for the service port.
+# Nothing connects to the hosts except the final port check.
+#
+# Snapshot selection, per host:
+#   1. pre_update_snapshots[inventory_hostname].id, the workflow artifact that
+#      snapshot_before_update.yaml publishes in the same workflow run;
+#   2. otherwise the newest snapshot whose name starts with snapshot_prefix
+#      (for a manual launch outside the workflow).
+#
+# Host variable: vcenter_instance_uuid. vc_datacenter comes from vars/site.yml.
+# Job template: EE ee-sat-vmware-win, VMware vCenter credential.
+# Optional extra vars:
+#   snapshot_prefix      prefix used to find the snapshot (default pre-update)
+#   restore_ssh_timeout  seconds to wait for SSH after power on (default 600)
+#   restore_wait_port    port to wait for after power on (default 22; use 5985
+#                        for Windows hosts)
+#   restore_wait_regex   banner to expect on that port (default OpenSSH; set
+#                        to '' for Windows, which then only checks the port)
+- name: Restore the pre-update snapshot of each host
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - vars/site.yml
+
+  vars:
+    # Play vars win over inventory vars such as ansible_connection: winrm.
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    snapshot_prefix: pre-update
+    restore_ssh_timeout: 600
+    restore_wait_port: 22
+    restore_wait_regex: OpenSSH
+
+  tasks:
+    - name: Check that the host says which VM it is
+      ansible.builtin.assert:
+        that:
+          - vcenter_instance_uuid is defined
+        fail_msg: >-
+          {{ inventory_hostname }} has no vcenter_instance_uuid.
+          Set vcenter_instance_uuid as a host variable.
+        quiet: true
+
+    - name: Use the snapshot from this workflow run
+      ansible.builtin.set_fact:
+        restore_snapshot_id: "{{ pre_update_snapshots[inventory_hostname].id }}"
+        restore_snapshot_name: "{{ pre_update_snapshots[inventory_hostname].name }}"
+      when: (pre_update_snapshots | default({}))[inventory_hostname] is defined
+
+    - name: Find the newest pre-update snapshot instead
+      when: restore_snapshot_id is not defined
+      block:
+        - name: List the VM snapshots
+          vmware.vmware.vm_snapshot_info:
+            uuid: "{{ vcenter_instance_uuid }}"
+            use_instance_uuid: true
+            validate_certs: true
+          register: vm_snapshots
+
+        - name: Pick the newest snapshot with the prefix
+          vars:
+            matching: "{{ vm_snapshots.snapshots | selectattr('name', 'match', snapshot_prefix ~ '-') | sort(attribute='creation_time') | list }}"
+          ansible.builtin.set_fact:
+            restore_snapshot_id: "{{ (matching | last).id if matching else '' }}"
+            restore_snapshot_name: "{{ (matching | last).name if matching else '' }}"
+
+    - name: Check that a snapshot was found
+      ansible.builtin.assert:
+        that:
+          - restore_snapshot_id | string | length > 0
+        fail_msg: "{{ inventory_hostname }} has no snapshot named {{ snapshot_prefix }}-*. Nothing was changed."
+        quiet: true
+
+    - name: Power off the VM
+      vmware.vmware.vm_powerstate:
+        datacenter: "{{ vc_datacenter }}"
+        uuid: "{{ vcenter_instance_uuid }}"
+        use_instance_uuid: true
+        state: powered-off
+        validate_certs: true
+
+    - name: Revert to the snapshot
+      vmware.vmware.vm_snapshot_revert:
+        uuid: "{{ vcenter_instance_uuid }}"
+        use_instance_uuid: true
+        snapshot_id: "{{ restore_snapshot_id | int }}"
+        suppress_power_on: true
+        validate_certs: true
+
+    - name: Power on the VM
+      vmware.vmware.vm_powerstate:
+        datacenter: "{{ vc_datacenter }}"
+        uuid: "{{ vcenter_instance_uuid }}"
+        use_instance_uuid: true
+        state: powered-on
+        validate_certs: true
+
+    - name: Wait for the host to answer on port {{ restore_wait_port }}
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: "{{ restore_wait_port }}"
+        search_regex: "{{ restore_wait_regex }}"
+        delay: 10
+        timeout: "{{ restore_ssh_timeout }}"
+      when: restore_wait_regex | length > 0
+
+    - name: Wait for the port only, no banner check
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: "{{ restore_wait_port }}"
+        delay: 10
+        timeout: "{{ restore_ssh_timeout }}"
+      when: restore_wait_regex | length == 0
+
+    - name: Report the restore
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} reverted to {{ restore_snapshot_name }} (id {{ restore_snapshot_id }}) and is reachable on port {{ restore_wait_port }}."

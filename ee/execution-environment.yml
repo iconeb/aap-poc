@@ -1,0 +1,54 @@
+---
+# AAP 2.7 execution environment for Red Hat Satellite, VMware vCenter,
+# Windows (WinRM: NTLM, Basic, certificate) and ESXi host management.
+# Scaffolded with ansible-creator; build steps: internal project notes,
+# kept next to this repository.
+version: 3
+
+images:
+  base_image:
+    name: registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest
+
+dependencies:
+  python_interpreter:
+    python_path: /usr/bin/python3.12
+
+  # Collection Python/system deps (requests, pyvmomi, vSphere SDK, ...) come
+  # from each collection's requirements.txt/bindep.txt via introspection.
+  python:
+    - pywinrm  # WinRM connection plugin (NTLM via requests_ntlm, Basic, cert)
+
+  # Certified collections from Red Hat Automation Hub (see ansible.cfg).
+  galaxy:
+    collections:
+      - name: redhat.satellite
+      - name: vmware.vmware
+        version: ">=2.12.0"
+      - name: ansible.windows
+
+  # Introspection also reads the collections bundled in the base image.
+  # ansible.eda requires systemd-python (EDA journald source only; not used in
+  # job EEs, not installed in the base image), which needs gcc + Python headers.
+  exclude:
+    python:
+      - systemd-python
+
+additional_build_files:
+  - src: ansible.cfg
+    dest: configs
+
+additional_build_steps:
+  # Galaxy stage is intermediate: ansible.cfg and the token never reach the final image.
+  prepend_galaxy:
+    - COPY _build/configs/ansible.cfg /etc/ansible/ansible.cfg
+    - ARG ANSIBLE_GALAXY_SERVER_AUTOMATION_HUB_TOKEN
+  # Private CAs are not baked in: AAP mounts the execution node's
+  # /etc/pki/ca-trust into every job ("Paths to expose to isolated jobs").
+  # Point Python requests (redhat.satellite, pywinrm) at that system bundle.
+  append_final:
+    - ENV REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+
+options:
+  package_manager_path: /usr/bin/microdnf
+  tags:
+    - ee-sat-vmware-win:latest

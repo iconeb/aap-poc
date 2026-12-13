@@ -1,0 +1,26 @@
+---
+# ESXi hosts as inventory hosts, named as vCenter knows them. Connection
+# details come from the AAP VMware vCenter credential (VMWARE_HOST,
+# VMWARE_USER, VMWARE_PASSWORD, VMWARE_VALIDATE_CERTS).
+# The file name must end in esxi_hosts.yml, esxi_hosts.yaml,
+# vmware_esxi_hosts.yml or vmware_esxi_hosts.yaml (plugin verify_file).
+plugin: vmware.vmware.esxi_hosts
+
+# inventory_hostname = the ESXi host name as registered in vCenter.
+hostnames:
+  - name
+
+# Group hosts by their vCenter inventory path (datacenter, then cluster or
+# folder, nested). For example /DC1/host/ClusterA produces group DC1
+# containing DC1_host containing DC1_host_ClusterA.
+group_by_paths: true
+
+# keyed_groups is left unset so the plugin's built-in default applies: a
+# power-state group per host (for example poweredOn), keyed on
+# summary.runtime.powerState. Set keyed_groups explicitly only if you need to
+# replace that default; doing so also replaces the power-state grouping.
+
+# Optional: limit the ESXi hosts that are read to specific datacenter,
+# cluster or folder paths. Default is empty, which searches every path.
+# search_paths:
+#   - /DC1/host/ClusterA

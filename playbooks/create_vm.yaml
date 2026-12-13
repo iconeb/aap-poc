@@ -1,0 +1,141 @@
+---
+# Deploy a RHEL 9 VM from the cloud-init template with a static IPv4 address.
+# cloud-init reads its configuration from the VM's guestinfo.* advanced
+# settings (VMware datasource). See README.md, vCenter integration.
+#
+# Survey / extra vars:
+#   vm_name     short host name, also the vCenter VM name   e.g. web01
+#   vm_ip       address with prefix or netmask              e.g. 10.0.0.10/24 or 10.0.0.10/255.255.255.0
+#   vm_gateway  default gateway, inside the vm_ip subnet    e.g. 10.0.0.1
+#   vm_dns      DNS servers, list or comma/space separated  e.g. 10.0.0.2,10.0.0.3
+- name: Deploy a RHEL 9 VM with cloud-init
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/site.yml
+
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    vm_dns_list: "{{ (vm_dns | replace(',', ' ')).split() if vm_dns is string else vm_dns }}"
+    vm_address: "{{ vm_ip | ansible.utils.ipaddr('address/prefix') }}"
+    vm_host_ip: "{{ vm_ip | ansible.utils.ipaddr('address') }}"
+    vm_subnet: "{{ vm_ip | ansible.utils.ipaddr('subnet') }}"
+    vm_fqdn: "{{ vm_name ~ '.' ~ vm_domain if vm_domain | default('') | length > 0 else vm_name }}"
+
+    # cloud-init VMware datasource metadata: identity and network (v2).
+    cloudinit_metadata:
+      instance-id: "{{ vm_name }}"
+      local-hostname: "{{ vm_fqdn }}"
+      cleanup-guestinfo:
+        - userdata
+      network:
+        version: 2
+        ethernets:
+          primary:
+            match:
+              name: "e*"
+            dhcp4: false
+            dhcp6: false
+            addresses:
+              - "{{ vm_address }}"
+            routes:
+              - to: 0.0.0.0/0
+                via: "{{ vm_gateway }}"
+            nameservers:
+              addresses: "{{ vm_dns_list }}"
+              search: "{{ [vm_domain] if vm_domain | default('') | length > 0 else [] }}"
+
+    # cloud-init user data: host name and the automation user for AAP.
+    cloudinit_userdata_config:
+      hostname: "{{ vm_name }}"
+      fqdn: "{{ vm_fqdn }}"
+      prefer_fqdn_over_hostname: true
+      ssh_pwauth: false
+      disable_root: true
+      users:
+        - name: "{{ vm_admin_user }}"
+          gecos: Ansible automation
+          groups: wheel
+          sudo: "ALL=(ALL) NOPASSWD:ALL"
+          lock_passwd: true
+          ssh_authorized_keys:
+            - "{{ vm_admin_ssh_pubkey }}"
+    cloudinit_userdata: |
+      #cloud-config
+      {{ cloudinit_userdata_config | to_nice_yaml(indent=2, width=4096) }}
+
+  tasks:
+    - name: Validate the deployment parameters
+      ansible.builtin.assert:
+        that:
+          - vm_name is defined
+          - vm_name is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+          - vm_ip is defined and '/' in vm_ip
+          - vm_ip | ansible.utils.ipv4('address/prefix')
+          - vm_gateway is defined
+          - vm_gateway | ansible.utils.ipv4('address')
+          - vm_subnet | ansible.utils.network_in_usable(vm_gateway)
+          - vm_gateway != vm_host_ip
+          - vm_dns is defined
+          - vm_dns_list | length > 0
+          - vm_dns_list | map('ansible.utils.ipv4', 'address') | select | list | length == vm_dns_list | length
+          - vm_admin_ssh_pubkey is match('^(ssh-|ecdsa-)')
+        fail_msg: >-
+          Invalid input. vm_name: lowercase host name. vm_ip: IPv4 with /prefix or /netmask.
+          vm_gateway: IPv4 inside the vm_ip subnet. vm_dns: one or more IPv4 addresses.
+          vm_admin_ssh_pubkey in vars/site.yml: an SSH public key.
+        quiet: true
+
+    - name: Deploy a powered-off VM from the cloud-init template
+      vmware.vmware.deploy_folder_template:
+        datacenter: "{{ vc_datacenter }}"
+        template_folder: "{{ vc_template_folder }}"
+        template_name: "{{ vc_template }}"
+        vm_folder: "{{ vc_folder }}"
+        vm_name: "{{ vm_name }}"
+        resource_pool: "{{ vc_resource_pool }}"
+        datastore: "{{ vc_datastore }}"
+        power_on_after_deploy: false
+        validate_certs: true
+      register: vm_deploy
+
+    - name: Refuse to reconfigure an existing VM
+      ansible.builtin.assert:
+        that:
+          - vm_deploy is changed
+        fail_msg: "A VM named {{ vm_name }} already exists in {{ vc_folder }}. Choose a new name."
+        quiet: true
+
+    - name: Identify the new VM
+      ansible.builtin.import_tasks: tasks/lookup_vm.yml
+
+    - name: Pass the cloud-init configuration through guestinfo
+      vmware.vmware.vm_advanced_settings:
+        moid: "{{ vm_lookup.vms[0].moid }}"
+        settings:
+          guestinfo.metadata: "{{ cloudinit_metadata | to_json | b64encode }}"
+          guestinfo.metadata.encoding: base64
+          guestinfo.userdata: "{{ cloudinit_userdata | b64encode }}"
+          guestinfo.userdata.encoding: base64
+        state: present
+        validate_certs: true
+
+    - name: Power on the VM
+      vmware.vmware.vm_powerstate:
+        datacenter: "{{ vc_datacenter }}"
+        moid: "{{ vm_lookup.vms[0].moid }}"
+        state: powered-on
+        validate_certs: true
+
+    - name: Wait for SSH on the configured address
+      ansible.builtin.wait_for:
+        host: "{{ vm_host_ip }}"
+        port: 22
+        search_regex: OpenSSH
+        delay: 10
+        timeout: "{{ vm_boot_timeout | default(600) }}"
+
+    - name: Report the deployed VM
+      ansible.builtin.debug:
+        msg: "{{ vm_fqdn }} | {{ vm_lookup.vms[0].moid }} | {{ vm_address }} via {{ vm_gateway }} | DNS {{ vm_dns_list | join(', ') }}"

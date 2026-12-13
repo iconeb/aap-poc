@@ -1,0 +1,42 @@
+---
+# Read-only report of ESXi host state and the ntpd / TSM-SSH service status,
+# read through vCenter. Needs the ee-sat-vmware-win EE (vmware.vmware >= 2.12.0),
+# the esxi.vmware_esxi_hosts.yml inventory and a VMware vCenter credential
+# (VMWARE_HOST, VMWARE_USER, VMWARE_PASSWORD, VMWARE_VALIDATE_CERTS).
+# Makes no changes.
+- name: Report ESXi host state and service status
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    esxi_host_name: "{{ inventory_hostname }}"
+  tasks:
+    - name: Gather ESXi host info
+      vmware.vmware.esxi_info:
+        esxi_host_name: "{{ esxi_host_name }}"
+      register: _esxi_info
+
+    - name: Gather ntpd and TSM-SSH service info
+      vmware.vmware.esxi_service_info:
+        esxi_host_name: "{{ esxi_host_name }}"
+        service_names:
+          - ntpd
+          - TSM-SSH
+      register: _esxi_services
+
+    - name: Build the report line
+      vars:
+        _host: "{{ _esxi_info.hosts | first | default({}) }}"
+        _ntpd: "{{ _esxi_services.services | selectattr('key', 'equalto', 'ntpd') | list | first | default({}) }}"
+        _tsm_ssh: "{{ _esxi_services.services | selectattr('key', 'equalto', 'TSM-SSH') | list | first | default({}) }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ esxi_host_name }}:
+          power={{ _host.power_state | default('unknown') }}
+          conn={{ _host.connection_state | default('unknown') }}
+          version={{ _host.product_version | default('unknown') }}
+          ntpd(running={{ _ntpd.running | default('unknown') }},
+          policy={{ _ntpd.policy | default('unknown') }})
+          TSM-SSH(running={{ _tsm_ssh.running | default('unknown') }},
+          policy={{ _tsm_ssh.policy | default('unknown') }})

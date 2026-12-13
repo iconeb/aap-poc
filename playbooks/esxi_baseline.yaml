@@ -1,0 +1,38 @@
+---
+# Applies the desired running state and startup policy for a fixed set of
+# ESXi services (ntpd, TSM-SSH) through vCenter. Needs the ee-sat-vmware-win
+# EE (vmware.vmware >= 2.12.0), the esxi.vmware_esxi_hosts.yml inventory and a
+# VMware vCenter credential. Run as a Check job type to see drift without
+# changing anything; vmware.vmware.esxi_service reports changed per service
+# without applying it in check mode.
+- name: Apply ESXi host service baseline
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    esxi_host_name: "{{ inventory_hostname }}"
+    esxi_baseline_services:
+      - name: ntpd
+        state: started
+        policy: 'on'
+      - name: TSM-SSH
+        state: stopped
+        policy: 'off'
+  tasks:
+    - name: Enforce service state and startup policy
+      vmware.vmware.esxi_service:
+        esxi_host_name: "{{ esxi_host_name }}"
+        service_name: "{{ item.name }}"
+        state: "{{ item.state }}"
+        service_policy: "{{ item.policy }}"
+      loop: "{{ esxi_baseline_services }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _esxi_service_result
+
+    - name: Report changed services for this host
+      vars:
+        _changed: "{{ _esxi_service_result.results | selectattr('changed') | map(attribute='item.name') | list }}"
+      ansible.builtin.debug:
+        msg: "{{ esxi_host_name }}: changed={{ _changed }}"

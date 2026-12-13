@@ -1,0 +1,21 @@
+---
+- name: Take a named vCenter snapshot
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  vars_files:
+    - vars/site.yml
+  tasks:
+    - name: Identify the VM
+      ansible.builtin.import_tasks: tasks/lookup_vm.yml
+
+    - name: Create the named disk snapshot
+      vmware.vmware.vm_snapshot:
+        moid: "{{ vm_lookup.vms[0].moid }}"
+        state: present
+        snapshot_name: "{{ snapshot_name }}"
+        memory_dump: false
+        quiesce: false
+        validate_certs: true

@@ -1,0 +1,52 @@
+---
+# Install Windows updates with ansible.windows.win_updates. Targets Windows
+# hosts over WinRM: the inventory must set the connection variables, for
+# example as Satellite host group parameters or AAP group variables:
+#   ansible_connection: winrm
+#   ansible_port: 5986                 # 5985 for plain HTTP WinRM
+#   ansible_winrm_transport: ntlm
+# Job template: EE ee-sat-vmware-win (has ansible.windows), Machine credential.
+# Extra vars / survey:
+#   win_update_categories  list, or comma-separated string for the survey
+#                          (default: security and critical updates)
+#   win_update_reboot      reboot during the job when an update needs it
+#                          (default true)
+#   win_update_reboot_timeout  seconds to wait for each reboot (default 3600)
+#   update_serial          hosts per batch: 0 (default) = all hosts in
+#                          parallel, 1 = one host at a time (a failed host
+#                          stops the remaining hosts), N = batches of N
+- name: Install Windows updates
+  hosts: all
+  gather_facts: false
+
+  serial: "{{ update_serial }}"
+
+  vars:
+    win_update_categories: "SecurityUpdates, CriticalUpdates"
+    win_update_reboot: true
+    win_update_reboot_timeout: 3600
+    update_serial: 0
+
+  tasks:
+    - name: Normalize the category list
+      ansible.builtin.set_fact:
+        win_update_category_list: >-
+          {{ win_update_categories | split(',') | map('trim') | select | list
+             if win_update_categories is string
+             else win_update_categories }}
+
+    - name: Install the Windows updates  # noqa: no-handler (win_updates handles its own reboot)
+      ansible.windows.win_updates:
+        category_names: "{{ win_update_category_list }}"
+        reboot: "{{ win_update_reboot | bool }}"
+        reboot_timeout: "{{ win_update_reboot_timeout | int }}"
+      register: win_update_result
+
+    - name: Report the update result
+      ansible.builtin.debug:
+        msg: >-
+          found={{ win_update_result.found_update_count | default(0) }}
+          installed={{ win_update_result.installed_update_count | default(0) }}
+          failed={{ win_update_result.failed_update_count | default(0) }}
+          rebooted={{ win_update_result.rebooted | default(false) }}
+          reboot_required={{ win_update_result.reboot_required | default(false) }}

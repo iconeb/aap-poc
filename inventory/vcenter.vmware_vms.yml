@@ -1,0 +1,28 @@
+---
+# vCenter VMs as inventory hosts, named like their Satellite hosts (guest FQDN)
+# so that AAP merges the two. Connection details come from the AAP VMware vCenter
+# credential (VMWARE_HOST, VMWARE_USER, VMWARE_PASSWORD, VMWARE_VALIDATE_CERTS).
+# The file name must end in vmware_vms.yml.
+plugin: vmware.vmware.vms
+
+# Satellite and vCenter hosts merge only if their host names are identical.
+hostnames:
+  - guest.hostName | lower
+  - name | lower
+
+# Keep ansible_host from the Satellite source.
+set_ansible_host: false
+
+# Variables used by snapshot_before_update.yaml.
+compose:
+  vcenter_instance_uuid: config.instanceUuid
+
+# An expression that is true EXCLUDES the VM: leave out templates and keep only
+# mpc-dama-rhel-client-NN (two digits, lowercase, nothing before or after).
+filter_expressions:
+  - config.template
+  - not (config.name is regex('^mpc-dama-rhel-client-[0-9][0-9]$'))
+
+# Optional: limit the VMs that are read.
+# search_paths:
+#   - /DC1/vm/AAP-PoC

@@ -1,0 +1,33 @@
+---
+# Stop or start httpd around an update. One playbook, two job templates:
+#   "httpd · Stop"  extra vars: httpd_state: stopped
+#   "httpd · Start" extra vars: httpd_state: started
+# Enablement is not changed; check_httpd.yaml verifies it.
+- name: Set the httpd service state
+  hosts: all
+  gather_facts: false
+  become: true
+  become_method: ansible.builtin.sudo
+  become_user: root
+
+  vars:
+    httpd_service: httpd.service
+
+  tasks:
+    - name: Validate the requested state
+      ansible.builtin.assert:
+        that:
+          - httpd_state is defined
+          - httpd_state in ["started", "stopped"]
+        fail_msg: "Set 'httpd_state' to started or stopped."
+        quiet: true
+
+    - name: Set the httpd service to {{ httpd_state }}
+      ansible.builtin.systemd_service:
+        name: "{{ httpd_service }}"
+        state: "{{ httpd_state }}"
+      register: httpd_result
+
+    - name: Report the service state
+      ansible.builtin.debug:
+        msg: "{{ httpd_service }} is {{ httpd_result.state }} (changed: {{ httpd_result.changed }})."

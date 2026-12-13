@@ -1,0 +1,56 @@
+---
+# Take a vCenter snapshot of the VM behind every targeted inventory host.
+# Nothing connects to the hosts themselves; all calls go from the EE to vCenter.
+#
+# Tell each host which VM it is with a host variable (AAP: Inventory > Hosts >
+# host > Variables):
+#   vcenter_instance_uuid: 5002abcd-...    # vCenter instance UUID
+#
+# Job template: EE ee-sat-vmware-win, VMware vCenter credential.
+# Optional extra vars:
+#   snapshot_prefix  snapshot name prefix (default pre-update)
+#   snapshot_quiesce quiesce the guest file system, needs VMware Tools (default false)
+- name: Snapshot the vCenter VM of each host before an update
+  hosts: all
+  gather_facts: false
+
+  vars:
+    # Play vars win over inventory vars such as ansible_connection: winrm.
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    snapshot_prefix: pre-update
+    snapshot_quiesce: false
+
+  tasks:
+    - name: Check that the host says which VM it is
+      ansible.builtin.assert:
+        that:
+          - vcenter_instance_uuid is defined
+        fail_msg: >-
+          {{ inventory_hostname }} has no vcenter_instance_uuid.
+          Set vcenter_instance_uuid as a host variable.
+        quiet: true
+
+    - name: Create the snapshot by UUID
+      vmware.vmware.vm_snapshot:
+        uuid: "{{ vcenter_instance_uuid }}"
+        use_instance_uuid: true
+        state: present
+        snapshot_name: "{{ snapshot_prefix }}-{{ now(utc=True).strftime('%Y%m%dT%H%M%SZ') }}"
+        description: "Before update, AAP job {{ tower_job_id | default('manual') }}"
+        memory_dump: false
+        quiesce: "{{ snapshot_quiesce | bool }}"
+        validate_certs: true
+      register: snap_by_uuid
+
+    - name: Report the snapshot
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} | {{ snap_by_uuid.snapshot | default({}) }}"
+
+    # Workflow artifact: later nodes (restore_snapshot.yaml) receive
+    # pre_update_snapshots as an extra var, merged across all hosts.
+    - name: Publish the snapshot ID for later workflow nodes
+      ansible.builtin.set_stats:
+        data:
+          pre_update_snapshots: "{{ {inventory_hostname: {'id': snap_by_uuid.snapshot.id, 'name': snap_by_uuid.snapshot.name}} }}"
+        aggregate: true
