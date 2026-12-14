@@ -52,7 +52,7 @@
     organization_name: Default
     project_name: PoC
     inventory_satellite: Satellite Hosts
-    inventory_esxi: 
+    inventory_esxi: Infrastructure
     ee_name: ee-sat-vmware-win
     machine_credential: RHEL Clients
     vcenter_credential: vCenter Service Account
