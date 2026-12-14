@@ -51,7 +51,7 @@
     # Shared AAP resources that already exist, referenced by name.
     organization_name: Default
     project_name: PoC
-    inventory_satellite: Satellite Hosts
+    inventory_satellite: RHEL Clients
     inventory_esxi: Infrastructure
     ee_name: ee-sat-vmware-win
     machine_credential: RHEL Clients
