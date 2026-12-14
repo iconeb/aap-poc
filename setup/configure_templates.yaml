@@ -96,9 +96,10 @@
     # The job templates. `playbook` is the path inside the synced repository.
     # Keys per entry: name, description, playbook, inventory, credentials,
     # job_type, extra_vars, ask_variables_on_launch, survey (optional).
-    # The Satellite host-maintenance templates prompt for extra vars on
-    # launch, so workflow surveys and node extra vars (packages, categories,
-    # snapshot_prefix, restore_wait_port, ...) reach the playbooks.
+    # The Satellite host-maintenance templates prompt for extra vars,
+    # inventory and limit on launch, so workflow surveys, node extra vars
+    # (packages, categories, snapshot_prefix, restore_wait_port, ...) and
+    # launch-time inventory/limit prompts reach the playbooks.
     job_templates:
       - name: Hosts · Ping
         description: Connectivity and sudo check on the Satellite hosts
@@ -107,6 +108,8 @@
         credentials: "{{ [machine_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: httpd · Check
         description: >-
@@ -117,6 +120,8 @@
         credentials: "{{ [machine_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: httpd · Stop
         description: Stop httpd on the web servers before a package update
@@ -127,6 +132,8 @@
         extra_vars:
           httpd_state: stopped
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: httpd · Start
         description: Start httpd on the web servers after a package update
@@ -137,6 +144,8 @@
         extra_vars:
           httpd_state: started
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: Packages · Update
         description: >-
@@ -147,6 +156,8 @@
         credentials: "{{ [machine_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
         survey: "{{ survey_packages }}"
 
       - name: Windows · Update
@@ -156,6 +167,8 @@
         credentials: "{{ [machine_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
         survey: "{{ survey_win_categories }}"
 
       - name: vCenter · Snapshot before update
@@ -167,6 +180,8 @@
         credentials: "{{ [vcenter_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: vCenter · Restore snapshot
         description: >-
@@ -177,6 +192,8 @@
         credentials: "{{ [vcenter_credential] }}"
         job_type: run
         ask_variables_on_launch: true
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
 
       - name: ESXi · Report
         description: Report ESXi host and service state through vCenter; makes no changes
@@ -231,6 +248,8 @@
         credentials: "{{ item.credentials }}"
         extra_vars: "{{ item.extra_vars | default(omit) }}"
         ask_variables_on_launch: "{{ item.ask_variables_on_launch | default(false) }}"
+        ask_inventory_on_launch: "{{ item.ask_inventory_on_launch | default(false) }}"
+        ask_limit_on_launch: "{{ item.ask_limit_on_launch | default(false) }}"
         survey_enabled: "{{ item.survey is defined }}"
         survey_spec: "{{ item.survey | default(omit) }}"
         state: present
@@ -244,6 +263,7 @@
         description: Use case a — pre-check, package update and post-check on the web servers
         organization: "{{ organization_name }}"
         inventory: "{{ inventory_satellite }}"
+        ask_inventory_on_launch: true
         ask_limit_on_launch: true
         survey_enabled: true
         survey_spec: "{{ survey_packages }}"
@@ -276,6 +296,7 @@
           then approval; a denied or timed-out approval restores the snapshot
         organization: "{{ organization_name }}"
         inventory: "{{ inventory_satellite }}"
+        ask_inventory_on_launch: true
         ask_limit_on_launch: true
         survey_enabled: true
         survey_spec: "{{ survey_packages }}"
@@ -339,6 +360,7 @@
           timed-out approval restores the snapshot
         organization: "{{ organization_name }}"
         inventory: "{{ inventory_satellite }}"
+        ask_inventory_on_launch: true
         ask_limit_on_launch: true
         survey_enabled: true
         survey_spec: "{{ survey_win_categories }}"
