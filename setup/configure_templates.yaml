@@ -39,7 +39,7 @@
     # variables CONTROLLER_HOST and CONTROLLER_OAUTH_TOKEN.
     controller_hostname: ""          # e.g. https://aap.example.com
     controller_oauthtoken: ""        # OAuth2 personal access token
-    controller_validate_certs: true  # false for a self-signed controller cert
+    controller_validate_certs: false # false for a self-signed controller cert
 
     # Connection settings handed to the controller modules. An empty module
     # parameter would override the collection's environment fallback, so an
