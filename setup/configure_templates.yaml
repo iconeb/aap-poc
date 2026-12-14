@@ -50,12 +50,12 @@
 
     # Shared AAP resources that already exist, referenced by name.
     organization_name: Default
-    project_name: aap-poc
-    inventory_satellite: Satellite
-    inventory_esxi: Infrastructure
+    project_name: PoC
+    inventory_satellite: Satellite Hosts
+    inventory_esxi: 
     ee_name: ee-sat-vmware-win
-    machine_credential: Machine
-    vcenter_credential: VMware vCenter
+    machine_credential: RHEL Clients
+    vcenter_credential: vCenter Service Account
     approval_timeout: 3600           # approval node timeout, in seconds
 
     # Surveys shared by the update job templates and their workflows.
