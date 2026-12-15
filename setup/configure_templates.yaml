@@ -2,9 +2,10 @@
 # Create the AAP job templates and workflow job templates for the demo.
 #
 # What it creates (idempotently, state: present — safe to re-run):
-#   - 12 job templates, all on the ee-sat-vmware-win execution environment:
-#     Satellite host maintenance, Windows ping and updates over WinRM, vCenter
-#     snapshot/restore, ESXi report/baseline.
+#   - 14 job templates, all on the ee-sat-vmware-win execution environment:
+#     Satellite host maintenance, Windows ping and updates over WinRM,
+#     vCenter snapshot/restore, ESXi report/baseline, Insights enable and
+#     report.
 #   - 4 workflow job templates: simple Linux update, Linux update with
 #     snapshot rollback, Windows update with snapshot rollback, ESXi baseline.
 #   The vCenter VM lifecycle playbooks (check.yml, create_vm.yaml, snapshot.yml,
@@ -59,6 +60,7 @@
     machine_credential: RHEL Clients
     windows_credential: Windows Clients  # WinRM user + password for the Windows templates
     vcenter_credential: vCenter Service Account
+    insights_credential: Red Hat Service Account
     approval_timeout: 3600           # approval node timeout, in seconds
 
     # Surveys shared by the update job templates and their workflows.
@@ -227,6 +229,22 @@
         inventory: "{{ inventory_esxi }}"
         credentials: "{{ [vcenter_credential] }}"
         job_type: run
+
+      - name: Insights · Enable
+        description: Install and register insights-client on the RHEL hosts
+        playbook: playbooks/insights_enable.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [machine_credential] }}"
+        job_type: run
+        ask_limit_on_launch: true
+
+      - name: Insights · Report
+        description: Report the Insights Advisor recommendations for the targeted hosts through the console.redhat.com API
+        playbook: playbooks/insights_report.yaml
+        inventory: "{{ inventory_satellite }}"
+        credentials: "{{ [insights_credential] }}"
+        job_type: run
+        ask_limit_on_launch: true
 
   # Same connection settings for every controller module in this play.
   module_defaults:

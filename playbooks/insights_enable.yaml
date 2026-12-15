@@ -1,0 +1,40 @@
+---
+# Install and register Red Hat Insights on the RHEL hosts. insights-client
+# comes from the repositories the hosts get through Satellite; the host
+# reaches cloud.redhat.com directly on TCP 443 (README section 3.7).
+# Job template: EE ee-sat-vmware-win, Machine credential (SSH + sudo).
+- name: Enable Red Hat Insights
+  hosts: all
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Install insights-client
+      ansible.builtin.dnf:
+        name: insights-client
+        state: present
+
+    - name: Read the Insights registration status
+      ansible.builtin.command: insights-client --status
+      register: insights_status
+      changed_when: false
+
+    - name: Register with Insights and upload the first archive
+      ansible.builtin.command: insights-client --register
+      when: "'System is NOT registered' in insights_status.stdout"
+      register: insights_register
+
+    - name: Enable the daily upload timer
+      ansible.builtin.systemd:
+        name: insights-client.timer
+        state: started
+        enabled: true
+
+    - name: Read back the registration status
+      ansible.builtin.command: insights-client --status
+      register: insights_status_final
+      changed_when: false
+
+    - name: Report the registration status
+      ansible.builtin.debug:
+        msg: "{{ insights_status_final.stdout | trim }}"

@@ -1,0 +1,84 @@
+---
+# Report the Red Hat Insights Advisor recommendations for the targeted RHEL
+# hosts. The play never connects to the hosts: it queries the Advisor API on
+# console.redhat.com with a Red Hat service account, once per host in the
+# job's Limit, so run it against the RHEL Clients inventory. The Satellite
+# FQDN must match the system's hostname in Insights.
+# Job template: EE ee-sat-vmware-win, Red Hat Service Account credential
+# (injects RH_CLIENT_ID and RH_CLIENT_SECRET). Makes no changes.
+- name: Report Red Hat Insights recommendations
+  hosts: all
+  gather_facts: false
+  connection: local
+
+  vars:
+    insights_api: "https://console.redhat.com/api/insights/v1"
+    insights_token_url: "https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token"
+    insights_top_count: 10
+
+  tasks:
+    - name: Get an access token from the Red Hat SSO
+      ansible.builtin.uri:
+        url: "{{ insights_token_url }}"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          grant_type: client_credentials
+          client_id: "{{ lookup('ansible.builtin.env', 'RH_CLIENT_ID') }}"
+          client_secret: "{{ lookup('ansible.builtin.env', 'RH_CLIENT_SECRET') }}"
+        status_code: 200
+      register: insights_token
+      no_log: true
+      run_once: true
+
+    - name: Look up the host in the Insights system inventory
+      ansible.builtin.uri:
+        url: "{{ insights_api }}/system/?hostname={{ inventory_hostname }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ insights_token.json.access_token }}"
+        status_code: 200
+      register: insights_system
+
+    - name: Normalize the system list
+      ansible.builtin.set_fact:
+        insights_systems: "{{ insights_system.json.data | default(insights_system.json, true) }}"
+
+    - name: Report a host that Insights does not know
+      ansible.builtin.debug:
+        msg: >-
+          host {{ inventory_hostname }}: not registered in Insights
+          (run Insights · Enable, then compare the names in console.redhat.com)
+      when: insights_systems | length == 0
+
+    - name: Fetch the Advisor recommendations
+      ansible.builtin.uri:
+        url: "{{ insights_api }}/system/{{ insights_systems[0].id }}/reports/"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ insights_token.json.access_token }}"
+        status_code: 200
+      register: insights_reports
+      when: insights_systems | length > 0
+
+    - name: Normalize the recommendation list
+      ansible.builtin.set_fact:
+        insights_recommendations: "{{ insights_reports.json.data | default(insights_reports.json, true) }}"
+      when: insights_systems | length > 0
+
+    - name: Report a clean host
+      ansible.builtin.debug:
+        msg: "host {{ inventory_hostname }}: no recommendations"
+      when:
+        - insights_systems | length > 0
+        - insights_recommendations | length == 0
+
+    - name: Report the top recommendations
+      ansible.builtin.debug:
+        msg: "host {{ inventory_hostname }} | risk {{ item.rule.total_risk }}: {{ item.rule.title }}"
+      loop: "{{ (insights_recommendations | sort(attribute='rule.total_risk', reverse=true))[:insights_top_count | int] }}"
+      loop_control:
+        label: "{{ inventory_hostname }}"
+      when:
+        - insights_systems | length > 0
+        - insights_recommendations | length > 0

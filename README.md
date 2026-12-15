@@ -35,6 +35,8 @@ flowchart LR
     ├── httpd_service.yaml       # stop or start httpd
     ├── update_packages.yaml     # install or update packages, reboot if needed
     ├── update_packages_windows.yaml  # Windows updates over WinRM
+    ├── insights_enable.yaml     # install and register insights-client
+    ├── insights_report.yaml     # Insights Advisor recommendations via the API
     ├── snapshot_before_update.yaml  # vCenter snapshot of each targeted inventory host
     ├── restore_snapshot.yaml    # power off, revert to the pre-update snapshot, power on
     ├── esxi_info.yaml           # report ESXi host and service state
@@ -62,6 +64,7 @@ Contents:
 | c | Windows: install updates over WinRM | `ansible.windows.win_updates`, reboots handled inside the job | Job template **Windows · Update** |
 | d | Windows: the same, with rollback | Snapshot, approval, snapshot restore — the restore waits for WinRM on port 5985, so it only succeeds when the hosts answer again | Workflow **Windows · Update w/ rollback** |
 | e | ESXi: report and enforce a service baseline | `ntpd` on, `TSM-SSH` off; check-mode drift detection before the change | Job templates **ESXi · Report / Baseline check / Baseline apply**; workflow **ESXi · Baseline** |
+| f | Insights: enable and report | Installs and registers `insights-client`, then queries the Advisor API: the job output lists each host's recommendations with their risk (4 = critical, 1 = low) | Job templates **Insights · Enable / Insights · Report** |
 
 The workflow definitions are in [section 5](#5-job-templates-and-workflows).
 
@@ -78,6 +81,8 @@ The workflow definitions are in [section 5](#5-job-templates-and-workflows).
 | AAP execution nodes | Web servers, on the port that `check_httpd.yaml` tests | HTTP reachability check |
 | AAP execution nodes | Windows hosts, TCP 5985 or 5986 | WinRM for update jobs |
 | AAP execution nodes | vCenter FQDN, TCP 443 | Snapshot, restore and ESXi jobs |
+| Managed RHEL hosts | cloud.redhat.com and cert.console.redhat.com, TCP 443 | Insights registration and uploads ([3.7](#37-red-hat-insights)) |
+| AAP execution nodes | sso.redhat.com and console.redhat.com, TCP 443 | Insights Advisor API for the report job ([3.7](#37-red-hat-insights)) |
 
 ### 2.2 Project
 
@@ -304,6 +309,55 @@ WinRM needs a user name and password, not an SSH key, and the WinRM service acco
 
 Launch **Windows · Ping** against the `Windows Clients` inventory with **Limit** set to one host. A 401 error means the credential or the NTLM configuration is wrong; a timeout on port 5986 means the listener or the firewall rule is missing; a certificate error means the CA is missing on the execution node ([3.2](#32-private-ca-trust)).
 
+### 3.7 Red Hat Insights
+
+The Insights jobs manage Red Hat Insights on the RHEL hosts of the `RHEL Clients` inventory. **Insights · Enable** installs and registers `insights-client`; **Insights · Report** reads the Advisor API on console.redhat.com and prints each host's recommendations with their risk. Both playbooks use only `ansible.builtin` modules, so the single EE needs no change.
+
+#### Red Hat service account
+
+The report job authenticates to the Insights API with a Red Hat service account; the hosts themselves need no extra credentials for it.
+
+1. In console.redhat.com, open the user menu and select **Service Accounts**, create `svc-aap-insights` and copy the client ID and client secret — the secret is shown only once.
+2. Create the credential type the credential is based on: **Automation Execution → Infrastructure → Credential Types → Create credential type**, name `Red Hat Service Account`, input configuration:
+
+```json
+{
+  "fields": [
+    {"id": "client_id", "type": "string", "label": "Client ID"},
+    {"id": "client_secret", "type": "string", "label": "Client Secret", "secret": true}
+  ],
+  "required": ["client_id", "client_secret"]
+}
+```
+
+   and injector configuration:
+
+```json
+{
+  "env": {
+    "RH_CLIENT_ID": "{{ client_id }}",
+    "RH_CLIENT_SECRET": "{{ client_secret }}"
+  }
+}
+```
+
+3. **Credentials → Create credential**, type **Red Hat Service Account**, name `Red Hat Service Account`, fill the client ID and client secret.
+
+#### Hosts
+
+`insights-client` comes from the repositories the hosts already receive through Satellite; no extra repository is needed. The host talks to cloud.redhat.com and cert.console.redhat.com directly on TCP 443 ([2.1](#21-network)); if the hosts have no direct internet access, let Satellite proxy the Insights traffic or use its Insights connector — see the internal project notes.
+
+#### Jobs
+
+| Job template | Playbook | Result |
+| --- | --- | --- |
+| Insights · Enable | `playbooks/insights_enable.yaml` | Installs `insights-client`, registers the host (`insights-client --register`, includes the first upload) and enables the daily upload timer. Prints the registration status. Idempotent. |
+| Insights · Report | `playbooks/insights_report.yaml` | Runs on the execution node and never connects to the hosts: queries the Advisor API for every host in the **Limit** and prints the top recommendations sorted by risk (4 = critical, 1 = low). Hosts that Insights does not know are reported as unregistered. |
+
+The report matches the Satellite FQDN of each inventory host against the Insights `hostname`. If a host shows as unregistered although **Insights · Enable** ran, compare the host name in console.redhat.com (Advisor → Systems) with the Satellite FQDN.
+
+Applying remediations is the follow-up use case: recommendations that ship an Ansible remediation playbook can be run from AAP with the certified `redhat.insights` collection (`insights_remediation`), which requires adding the collection to the EE and a rebuild ([3.1](#31-execution-environment)). Until then, generate the remediation playbook in console.redhat.com (Advisor, select the recommendations, **Remediate**) and run it by hand against the `RHEL Clients` inventory.
+
 ## 4. Configure AAP from playbooks
 
 `setup/configure_templates.yaml` creates every job template and workflow of [section 5](#5-job-templates-and-workflows) in the AAP controller, so the platform setup is code instead of manual clicking. It runs locally (`hosts: localhost`, `connection: local`) and talks to the controller API with the `ansible.controller` collection.
@@ -333,7 +387,7 @@ curl -sk -H "Authorization: Bearer $CONTROLLER_OAUTH_TOKEN" \
 ansible-playbook setup/configure_templates.yaml
 ```
 
-The playbook is idempotent: re-running it realigns the AAP objects with this repository. Resource names are overridable variables with the defaults used throughout this document: organization `Default`, project `PoC`, inventories `RHEL Clients` (from Satellite), `Windows Clients` and `Infrastructure`, execution environment `ee-sat-vmware-win`, credentials `RHEL Clients` and `Windows Clients` (both type Machine) and `vCenter Service Account` (type VMware vCenter), and approval nodes with a 3600 second timeout. The playbook refers to the credentials, inventories, project and EE by name, so create them as in [section 3](#3-one-time-aap-setup) before the first run.
+The playbook is idempotent: re-running it realigns the AAP objects with this repository. Resource names are overridable variables with the defaults used throughout this document: organization `Default`, project `PoC`, inventories `RHEL Clients` (from Satellite), `Windows Clients` and `Infrastructure`, execution environment `ee-sat-vmware-win`, credentials `RHEL Clients` and `Windows Clients` (both type Machine), `vCenter Service Account` (type VMware vCenter) and `Red Hat Service Account` (credential type from [3.7](#37-red-hat-insights)), and approval nodes with a 3600 second timeout. The playbook refers to the credentials, inventories, project and EE by name, so create them as in [section 3](#3-one-time-aap-setup) before the first run.
 
 ## 5. Job templates and workflows
 
@@ -355,6 +409,8 @@ Every job template uses the project and the `ee-sat-vmware-win` execution enviro
 | ESXi · Report | `playbooks/esxi_info.yaml` | Infrastructure | vCenter Service Account | Report only, no changes. |
 | ESXi · Baseline check | `playbooks/esxi_baseline.yaml` | Infrastructure | vCenter Service Account | Job type **Check**: reports drift, changes nothing. |
 | ESXi · Baseline apply | `playbooks/esxi_baseline.yaml` | Infrastructure | vCenter Service Account | Enforces `ntpd` on and `TSM-SSH` off. |
+| Insights · Enable | `playbooks/insights_enable.yaml` | RHEL Clients | RHEL Clients | Installs `insights-client`, registers the host (`insights-client --register` with the first upload) and enables the daily upload timer. Idempotent. |
+| Insights · Report | `playbooks/insights_report.yaml` | RHEL Clients | Red Hat Service Account | Runs on the execution node and never connects to the hosts: queries the Advisor API for each host in the **Limit** and prints the top recommendations sorted by risk (4 = critical). |
 
 ### 5.2 Workflow: Linux · Update web server
 
@@ -454,6 +510,8 @@ Every host maintenance playbook targets `hosts: all`, so the **Limit** decides w
 | Satellite sync returns too few or no hosts | The service account's organization and location scope, or a `host_filters` value that is too narrow. |
 | `ESXi · Baseline check` and `ESXi · Baseline apply` disagree after a run | Something else changed the service between the two jobs (manual change, DRS, another automation). Re-run **ESXi · Baseline check**. |
 | `Check whether the host must restart` fails during a package update | `dnf needs-restarting` did not answer cleanly: dnf-plugins-core is missing (it is standard on RHEL 9 and 10) or a repository error stopped dnf. The job output shows dnf's message. |
+| `Insights · Report` prints a host as not registered in Insights | The Insights hostname differs from the Satellite FQDN, or **Insights · Enable** has not run. Compare the names in console.redhat.com ([3.7](#37-red-hat-insights)). |
+| `Insights · Report` fails with HTTP 401 or 403 | The `Red Hat Service Account` credential: client ID or secret is wrong, or the service account lacks the Insights role ([3.7](#37-red-hat-insights)). |
 
 More symptom tables: internal project notes, kept next to this repository.
 
