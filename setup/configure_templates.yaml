@@ -2,8 +2,9 @@
 # Create the AAP job templates and workflow job templates for the demo.
 #
 # What it creates (idempotently, state: present — safe to re-run):
-#   - 11 job templates, all on the ee-sat-vmware-win execution environment:
-#     Satellite host maintenance, vCenter snapshot/restore, ESXi report/baseline.
+#   - 12 job templates, all on the ee-sat-vmware-win execution environment:
+#     Satellite host maintenance, Windows ping and updates over WinRM, vCenter
+#     snapshot/restore, ESXi report/baseline.
 #   - 4 workflow job templates: simple Linux update, Linux update with
 #     snapshot rollback, Windows update with snapshot rollback, ESXi baseline.
 #   The vCenter VM lifecycle playbooks (check.yml, create_vm.yaml, snapshot.yml,
@@ -27,7 +28,7 @@
 #
 #   # adjust resource names, e.g.:
 #   ansible-playbook setup/configure_templates.yaml \
-#     -e project_name=demo -e inventory_satellite=Satellite -e ee_name=ee-custom
+#     -e project_name=demo -e inventory_satellite=Satellite -e inventory_windows=Windows -e ee_name=ee-custom
 - name: Create the AAP job templates and workflows
   hosts: localhost
   connection: local
@@ -52,9 +53,11 @@
     organization_name: Default
     project_name: PoC
     inventory_satellite: RHEL Clients
+    inventory_windows: Windows Clients
     inventory_esxi: Infrastructure
     ee_name: ee-sat-vmware-win
     machine_credential: RHEL Clients
+    windows_credential: Windows Clients  # WinRM user + password for the Windows templates
     vcenter_credential: vCenter Service Account
     approval_timeout: 3600           # approval node timeout, in seconds
 
@@ -160,11 +163,20 @@
         ask_limit_on_launch: true
         survey: "{{ survey_packages }}"
 
+      - name: Windows · Ping
+        description: Connectivity and admin-rights check on the Windows hosts over WinRM
+        playbook: playbooks/ping_windows.yaml
+        inventory: "{{ inventory_windows }}"
+        credentials: "{{ [windows_credential] }}"
+        job_type: run
+        ask_inventory_on_launch: true
+        ask_limit_on_launch: true
+
       - name: Windows · Update
         description: Install Windows updates by category over WinRM; the update step of the Windows rollback workflow
         playbook: playbooks/update_packages_windows.yaml
-        inventory: "{{ inventory_satellite }}"
-        credentials: "{{ [machine_credential] }}"
+        inventory: "{{ inventory_windows }}"
+        credentials: "{{ [windows_credential] }}"
         job_type: run
         ask_variables_on_launch: true
         ask_inventory_on_launch: true
@@ -359,7 +371,7 @@
           Use case d — snapshot, Windows updates, then approval; a denied or
           timed-out approval restores the snapshot
         organization: "{{ organization_name }}"
-        inventory: "{{ inventory_satellite }}"
+        inventory: "{{ inventory_windows }}"
         ask_inventory_on_launch: true
         ask_limit_on_launch: true
         survey_enabled: true

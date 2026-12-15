@@ -30,6 +30,7 @@ flowchart LR
 │   └── configure_templates.yaml # creates all job templates and workflows in AAP
 └── playbooks/
     ├── ping.yaml                # connectivity and sudo check
+    ├── ping_windows.yaml        # connectivity and admin check over WinRM
     ├── check_httpd.yaml         # httpd and web server pre-check and post-check
     ├── httpd_service.yaml       # stop or start httpd
     ├── update_packages.yaml     # install or update packages, reboot if needed
@@ -81,7 +82,7 @@ The workflow definitions are in [section 5](#5-job-templates-and-workflows).
 ### 2.2 Project
 
 1. This repository is published at `https://github.com/iconeb/aap-poc.git`; sync or mirror it to the internal Git that AAP can reach.
-2. Go to **Automation Execution → Projects → Create project**. Choose **Git**, set the URL and branch, and select an SCM credential if the repository is private.
+2. Go to **Automation Execution → Projects → Create project**. Choose **Git**, name it `PoC`, set the URL and branch, and select an SCM credential if the repository is private.
 3. Sync the project. Job templates list the playbooks with their repository path, for example `playbooks/ping.yaml`.
 
 ### 2.3 Permissions
@@ -119,7 +120,7 @@ AAP has a built-in **Red Hat Satellite 6** inventory source. It runs the `redhat
 
 1. **Service account.** In Satellite, go to **Administer → Users → Create User**, for example `svc-aap-inventory`. Assign the organizations and locations whose hosts belong in the inventory, and the built-in role **Ansible Tower Inventory Reader**. Optional: create a **Personal Access Token** for the user and use it instead of the password.
 2. **Credential.** Go to **Automation Execution → Infrastructure → Credentials → Create credential**: type **Red Hat Satellite 6**, Satellite 6 URL `https://satellite.example.com`, user name and password (or the token as the password). At sync time AAP passes these values to the plugin as `FOREMAN_SERVER`, `FOREMAN_USER` and `FOREMAN_PASSWORD`.
-3. **Inventory and source.** Go to **Inventories → Create inventory**, name it `Satellite`, select the organization and save. On its **Sources** tab, select **Create source**:
+3. **Inventory and source.** Go to **Inventories → Create inventory**, name it `RHEL Clients`, select the organization and save. On its **Sources** tab, select **Create source**:
    - **Source**: **Red Hat Satellite 6**, **Credential**: the Satellite credential.
    - **Execution environment**: `ee-sat-vmware-win`.
    - **Options**: enable **Overwrite** (removes hosts deleted in Satellite), **Overwrite variables** and **Update on launch**, with a cache timeout such as 300 seconds. A sync schedule on the **Schedules** tab is an alternative to update on launch.
@@ -148,7 +149,7 @@ keyed_groups:
 
 The plugin creates groups for Satellite host groups (keeping the hierarchy, for example `foreman_rhel9/web`), organizations, locations, lifecycle environments, content views and host collections. Open a host's **Variables** tab after the first sync: host variable names, such as `foreman_ipv4`, depend on the Satellite version, so adjust `compose` and `keyed_groups` to the names you see.
 
-5. **Machine credential.** Go to **Credentials → Create credential**, type **Machine**, and enter the SSH user and private key; set **Privilege escalation password** if sudo asks for one. The user needs sudo rights on the managed hosts.
+5. **Machine credential.** Go to **Credentials → Create credential**, type **Machine**, name it `RHEL Clients`, and enter the SSH user and private key; set **Privilege escalation password** if sudo asks for one. The user needs sudo rights on the managed hosts.
 
 ### 3.4 vCenter
 
@@ -172,10 +173,10 @@ For permission errors, look up the privilege ID and inventory object in vCenter 
 
 | AAP resource | Configuration |
 | --- | --- |
-| Credential | **Credentials → Create credential**, type **VMware vCenter**. Enter the vCenter FQDN and the service account user name and password. Enable certificate validation if the field is shown; the playbooks also set `validate_certs: true`. |
+| Credential | **Credentials → Create credential**, type **VMware vCenter**, name it `vCenter Service Account`. Enter the vCenter FQDN and the service account user name and password. Enable certificate validation if the field is shown; the playbooks also set `validate_certs: true`. |
 | Execution environment | `ee-sat-vmware-win` ([3.1](#31-execution-environment)). |
 
-The VMware vCenter credential injects `VMWARE_HOST`, `VMWARE_USER`, `VMWARE_PASSWORD` and `VMWARE_VALIDATE_CERTS` at job launch; the `vmware.vmware` modules read them directly. The snapshot and restore playbooks set `playbooks/vars/site.yml` as their variable file and read `vc_datacenter` from it; check that the value matches your vCenter datacenter name.
+The `vCenter Service Account` credential injects `VMWARE_HOST`, `VMWARE_USER`, `VMWARE_PASSWORD` and `VMWARE_VALIDATE_CERTS` at job launch; the `vmware.vmware` modules read them directly. The snapshot and restore playbooks set `playbooks/vars/site.yml` as their variable file and read `vc_datacenter` from it; check that the value matches your vCenter datacenter name.
 
 #### Link vCenter VMs to inventory hosts
 
@@ -189,7 +190,7 @@ vcenter_instance_uuid: 5002abcd-1234-5678-9abc-def012345678
 
 The instance UUID is the `vc.uuid` entry in the VM's configuration parameters (vSphere Client: **Edit Settings → VM Options → Advanced → Edit Configuration**).
 
-**Option B — vCenter project-file source (automatic).** AAP merges hosts that have the same name in the same inventory, even when different sources created them. Adding a second source to the `Satellite` inventory imports the vCenter VMs under the names of their Satellite hosts, so merged hosts get `vcenter_instance_uuid` without manual work.
+**Option B — vCenter project-file source (automatic).** AAP merges hosts that have the same name in the same inventory, even when different sources created them. Adding a second source to the `RHEL Clients` inventory imports the vCenter VMs under the names of their Satellite hosts, so merged hosts get `vcenter_instance_uuid` without manual work.
 
 ```mermaid
 flowchart LR
@@ -199,7 +200,7 @@ flowchart LR
   H --> SNAP[snapshot_before_update.yaml]
 ```
 
-On the **Sources** tab, select **Create source**: **Source** = **Sourced from a Project**, **Inventory file** = `inventory/vcenter.vmware_vms.yml`, **Credential** = the VMware vCenter credential, **Execution environment** = `ee-sat-vmware-win`, **Options** = **Overwrite** and **Update on launch**, with **Overwrite variables** disabled so that the source does not remove variables that other sources set.
+On the **Sources** tab, select **Create source**: **Source** = **Sourced from a Project**, **Inventory file** = `inventory/vcenter.vmware_vms.yml`, **Credential** = the `vCenter Service Account` credential, **Execution environment** = `ee-sat-vmware-win`, **Options** = **Overwrite** and **Update on launch**, with **Overwrite variables** disabled so that the source does not remove variables that other sources set.
 
 Satellite names hosts by FQDN. The project file names VMs by the lowercase guest host name that VMware Tools reports, and falls back to the vCenter VM name. For a host that does not match (VMware Tools not running, an FQDN that differs from the Satellite name, or a VM that is not in Satellite), use option A for that host. AAP's built-in **VMware vCenter** source is an alternative; its naming and compose caveats are in the internal project notes.
 
@@ -222,9 +223,9 @@ It does not cover virtual switches or port groups: there is no certified `vSwitc
 
 | AAP resource | Configuration |
 | --- | --- |
-| Credential | The **VMware vCenter** credential of [3.4](#34-vcenter). It injects `VMWARE_HOST`, `VMWARE_USER`, `VMWARE_PASSWORD` and `VMWARE_VALIDATE_CERTS`, which the inventory plugin and the playbooks read directly. |
+| Credential | The `vCenter Service Account` credential of [3.4](#34-vcenter). It injects `VMWARE_HOST`, `VMWARE_USER`, `VMWARE_PASSWORD` and `VMWARE_VALIDATE_CERTS`, which the inventory plugin and the playbooks read directly. |
 | Execution environment | `ee-sat-vmware-win`. |
-| Inventory | Create an inventory named `Infrastructure`. Add a source: **Source** = **Sourced from a Project**, **Project** = the project, **Inventory file** = `inventory/esxi.vmware_esxi_hosts.yml`, **Credential** = the VMware vCenter credential, **Execution environment** = `ee-sat-vmware-win`. Enable **Overwrite** and **Update on launch**. |
+| Inventory | Create an inventory named `Infrastructure`. Add a source: **Source** = **Sourced from a Project**, **Project** = the project, **Inventory file** = `inventory/esxi.vmware_esxi_hosts.yml`, **Credential** = the `vCenter Service Account` credential, **Execution environment** = `ee-sat-vmware-win`. Enable **Overwrite** and **Update on launch**. |
 
 The service account needs ESXi host configuration privileges to read and set service state and startup policy, and host read privileges for `esxi_info`. Start least-privileged, run **ESXi · Baseline check** first, and add privileges from permission-denied errors in vCenter **Recent Tasks**.
 
@@ -245,7 +246,41 @@ Demo script, showing drift:
 
 ### 3.6 Windows hosts
 
-Windows hosts registered in Satellite need WinRM connection variables, for example:
+The Windows playbooks connect to the hosts over WinRM. Onboarding a Windows host has three parts: enable WinRM on the host, add it to the `Windows Clients` inventory in AAP with the connection variables, and give the Windows job templates a Machine credential with the WinRM user.
+
+#### Enable WinRM on the host
+
+Domain-joined hosts usually get WinRM and the firewall rule from Group Policy (**Computer Configuration → Administrative Templates → Windows Components → Windows Remote Management**); check a host with `winrm enumerate winrm/config/Listener`. To enable it by hand, run in an elevated PowerShell on the host:
+
+```powershell
+# HTTP listener (5985), service autostart, firewall rules
+Enable-PSRemoting -Force
+Set-Service WinRM -StartupType Automatic
+
+# HTTPS listener (5986)
+$dnsName = [System.Net.Dns]::GetHostByName($env:COMPUTERNAME).HostName
+$cert = New-SelfSignedCertificate -DnsName $dnsName -CertStoreLocation Cert:\LocalMachine\My
+New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+New-NetFirewallRule -DisplayName "WinRM HTTPS" -Direction Inbound -Protocol TCP -LocalPort 5986 -Action Allow
+```
+
+On a workgroup host with a Public network profile, `Enable-PSRemoting` refuses to enable the firewall rules; add `-SkipNetworkProfileCheck` or set the profile to Private first.
+
+Use a certificate from your internal CA instead of the self-signed one when you can: request it for the host FQDN, import it into `Cert:\LocalMachine\My` and pass its thumbprint to the `New-Item` call. The EE validates the listener certificate against the trust store of the node that runs the job ([3.2](#32-private-ca-trust)), so a certificate from a CA in that store needs no extra variables. For a lab host that keeps the self-signed certificate, add `ansible_winrm_server_cert_validation: ignore` to the connection variables below.
+
+Most Windows modules need administrative rights. Create a service account such as `svc-aap-win` and add it to the local **Administrators** group on the target hosts (restricted groups in Group Policy; Domain Admins is not required). For a local, non-domain account, allow remote administrative tokens first, otherwise the account connects with a filtered token:
+
+```powershell
+New-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWord
+```
+
+#### Add the host to the Windows Clients inventory
+
+Satellite inventories the RHEL hosts only; Windows hosts are added to AAP directly, into an inventory named `Windows Clients`:
+
+1. Create the inventory: **Automation Execution → Inventories → Create inventory**, name it `Windows Clients`, select the organization and save.
+2. Add the host: on the inventory's **Hosts** tab, select **Add host**, enter the FQDN as the name and save.
+3. Set the WinRM connection variables in the host's **Variables**:
 
 ```yaml
 ansible_connection: winrm
@@ -253,7 +288,21 @@ ansible_port: 5986        # 5985 for plain HTTP WinRM
 ansible_winrm_transport: ntlm
 ```
 
-Set them as a Satellite host group parameter, which `want_params` imports ([3.3](#33-satellite-inventory)), or as AAP group variables. The **Windows · Update** job template then runs `update_packages_windows.yaml` against them over WinRM. In the rollback workflow, **vCenter · Restore snapshot** waits on the WinRM port (5985) instead of SSH ([section 5](#5-job-templates-and-workflows)).
+   As an alternative, create a group in the inventory, for example `windows`, set the variables above on the group and add each host to it; new hosts then need no variables of their own.
+
+NTLM encrypts the payload itself, so the demo also works over plain HTTP on port 5985.
+
+4. For the snapshot and rollback workflows, the host also needs `vcenter_instance_uuid` in **Variables** ([3.4](#34-vcenter)) — set it by hand (option A) or attach the same vCenter project-file source to this inventory (option B).
+
+The **Windows · Update** job template then runs `update_packages_windows.yaml` against this inventory over WinRM. In the rollback workflow, **vCenter · Restore snapshot** waits on the WinRM port (5985) instead of SSH ([section 5](#5-job-templates-and-workflows)).
+
+#### Machine credential
+
+WinRM needs a user name and password, not an SSH key, and the WinRM service account is a different account than the RHEL SSH user, so Windows gets its own Machine credential: **Credentials → Create credential**, type **Machine**, name it `Windows Clients`, user name `svc-aap-win`, fill **Password**, leave the SSH key and privilege escalation fields empty. The playbook binds it to the Windows job templates (`windows_credential`); AAP injects it as `ansible_user` and `ansible_password`. The `RHEL Clients` credential of [3.3](#33-satellite-inventory) stays for SSH on the RHEL hosts: one Machine credential holds a single user name, and its **Password** field doubles as the SSH password, so sharing one credential across the two OSes only works when the same account serves both.
+
+#### First connection
+
+Launch **Windows · Ping** against the `Windows Clients` inventory with **Limit** set to one host. A 401 error means the credential or the NTLM configuration is wrong; a timeout on port 5986 means the listener or the firewall rule is missing; a certificate error means the CA is missing on the execution node ([3.2](#32-private-ca-trust)).
 
 ## 4. Configure AAP from playbooks
 
@@ -284,27 +333,28 @@ curl -sk -H "Authorization: Bearer $CONTROLLER_OAUTH_TOKEN" \
 ansible-playbook setup/configure_templates.yaml
 ```
 
-The playbook is idempotent: re-running it realigns the AAP objects with this repository. Resource names are overridable variables with the defaults used throughout this document: organization `Default`, project `aap-poc`, inventories `Satellite` and `Infrastructure`, execution environment `ee-sat-vmware-win`, credentials `Machine` (type Machine), `VMware vCenter` (type VMware vCenter) and `Red Hat Satellite 6` (type Red Hat Satellite 6), and approval nodes with a 3600 second timeout. The playbook refers to the credentials, inventories, project and EE by name, so create them as in [section 3](#3-one-time-aap-setup) before the first run.
+The playbook is idempotent: re-running it realigns the AAP objects with this repository. Resource names are overridable variables with the defaults used throughout this document: organization `Default`, project `PoC`, inventories `RHEL Clients` (from Satellite), `Windows Clients` and `Infrastructure`, execution environment `ee-sat-vmware-win`, credentials `RHEL Clients` and `Windows Clients` (both type Machine) and `vCenter Service Account` (type VMware vCenter), and approval nodes with a 3600 second timeout. The playbook refers to the credentials, inventories, project and EE by name, so create them as in [section 3](#3-one-time-aap-setup) before the first run.
 
 ## 5. Job templates and workflows
 
-Every job template uses the project and the `ee-sat-vmware-win` execution environment. All host maintenance playbooks target `hosts: all` and escalate to root with sudo, so set **Limit** at launch (enable **Ask limit on launch** on the template or workflow to prompt for it), for example to a Satellite host group.
+Every job template uses the project and the `ee-sat-vmware-win` execution environment. All host maintenance playbooks target `hosts: all`; the RHEL ones escalate to root with sudo, the Windows ones run as the WinRM user, so set **Limit** at launch (enable **Ask limit on launch** on the template or workflow to prompt for it), for example to a Satellite host group.
 
 ### 5.1 Job templates
 
 | Job template | Playbook | Inventory | Credentials | Notes, extra vars, survey |
 | --- | --- | --- | --- | --- |
-| Hosts · Ping | `playbooks/ping.yaml` | Satellite | Machine | Tests SSH connectivity and confirms that tasks run as root. |
-| httpd · Check | `playbooks/check_httpd.yaml` | Satellite | Machine | Asserts that httpd is installed, running and enabled, and expects HTTP 200 on the endpoint. Variables: `httpd_service`, `web_scheme`, `web_port`, `web_path`, `web_expected_status`, `web_timeout`. |
-| httpd · Stop | `playbooks/httpd_service.yaml` | Satellite | Machine | Extra var `httpd_state: stopped`. Standalone; no workflow uses it. |
-| httpd · Start | `playbooks/httpd_service.yaml` | Satellite | Machine | Extra var `httpd_state: started`. Standalone; no workflow uses it. |
-| Packages · Update | `playbooks/update_packages.yaml` | Satellite | Machine | Installs missing packages and updates installed ones; `ALL` upgrades every installed package. Reboots the host when `dnf needs-restarting -r` requires it (`update_reboot`, default `true`). Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `packages` (list, or names separated by spaces, for example `openssl tmux` or `ALL`), `update_serial`. |
-| Windows · Update | `playbooks/update_packages_windows.yaml` | Satellite | Machine | Installs Windows updates over WinRM and reboots during the job when an update needs it. Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `win_update_categories` (comma-separated, default security and critical), `win_update_reboot`, `win_update_reboot_timeout`, `update_serial`. |
-| vCenter · Snapshot before update | `playbooks/snapshot_before_update.yaml` | Satellite | VMware vCenter | Takes the pre-update snapshot ([3.4](#34-vcenter)). Needs `vcenter_instance_uuid` per host. Extra vars: `snapshot_prefix` (default `pre-update`), `snapshot_quiesce` (default `false`). |
-| vCenter · Restore snapshot | `playbooks/restore_snapshot.yaml` | Satellite | VMware vCenter | Power off, revert to the pre-update snapshot, power on, wait for the service port. Uses the workflow artifact `pre_update_snapshots`; launched alone, the newest `<snapshot_prefix>-*` snapshot. Extra vars: `snapshot_prefix`, `restore_ssh_timeout` (default 600), `restore_wait_port` (default 22), `restore_wait_regex` (default `OpenSSH`; empty for a port-only check). |
-| ESXi · Report | `playbooks/esxi_info.yaml` | Infrastructure | VMware vCenter | Report only, no changes. |
-| ESXi · Baseline check | `playbooks/esxi_baseline.yaml` | Infrastructure | VMware vCenter | Job type **Check**: reports drift, changes nothing. |
-| ESXi · Baseline apply | `playbooks/esxi_baseline.yaml` | Infrastructure | VMware vCenter | Enforces `ntpd` on and `TSM-SSH` off. |
+| Hosts · Ping | `playbooks/ping.yaml` | RHEL Clients | RHEL Clients | Tests SSH connectivity and confirms that tasks run as root. |
+| Windows · Ping | `playbooks/ping_windows.yaml` | Windows Clients | Windows Clients | Tests WinRM connectivity and confirms that the WinRM user has administrative rights. |
+| httpd · Check | `playbooks/check_httpd.yaml` | RHEL Clients | RHEL Clients | Asserts that httpd is installed, running and enabled, and expects HTTP 200 on the endpoint. Variables: `httpd_service`, `web_scheme`, `web_port`, `web_path`, `web_expected_status`, `web_timeout`. |
+| httpd · Stop | `playbooks/httpd_service.yaml` | RHEL Clients | RHEL Clients | Extra var `httpd_state: stopped`. Standalone; no workflow uses it. |
+| httpd · Start | `playbooks/httpd_service.yaml` | RHEL Clients | RHEL Clients | Extra var `httpd_state: started`. Standalone; no workflow uses it. |
+| Packages · Update | `playbooks/update_packages.yaml` | RHEL Clients | RHEL Clients | Installs missing packages and updates installed ones; `ALL` upgrades every installed package. Reboots the host when `dnf needs-restarting -r` requires it (`update_reboot`, default `true`). Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `packages` (list, or names separated by spaces, for example `openssl tmux` or `ALL`), `update_serial`. |
+| Windows · Update | `playbooks/update_packages_windows.yaml` | Windows Clients | Windows Clients | Installs Windows updates over WinRM and reboots during the job when an update needs it. Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `win_update_categories` (comma-separated, default security and critical), `win_update_reboot`, `win_update_reboot_timeout`, `update_serial`. |
+| vCenter · Snapshot before update | `playbooks/snapshot_before_update.yaml` | RHEL Clients | vCenter Service Account | Takes the pre-update snapshot ([3.4](#34-vcenter)). Needs `vcenter_instance_uuid` per host. Extra vars: `snapshot_prefix` (default `pre-update`), `snapshot_quiesce` (default `false`). |
+| vCenter · Restore snapshot | `playbooks/restore_snapshot.yaml` | RHEL Clients | vCenter Service Account | Power off, revert to the pre-update snapshot, power on, wait for the service port. Uses the workflow artifact `pre_update_snapshots`; launched alone, the newest `<snapshot_prefix>-*` snapshot. Extra vars: `snapshot_prefix`, `restore_ssh_timeout` (default 600), `restore_wait_port` (default 22), `restore_wait_regex` (default `OpenSSH`; empty for a port-only check). |
+| ESXi · Report | `playbooks/esxi_info.yaml` | Infrastructure | vCenter Service Account | Report only, no changes. |
+| ESXi · Baseline check | `playbooks/esxi_baseline.yaml` | Infrastructure | vCenter Service Account | Job type **Check**: reports drift, changes nothing. |
+| ESXi · Baseline apply | `playbooks/esxi_baseline.yaml` | Infrastructure | vCenter Service Account | Enforces `ntpd` on and `TSM-SSH` off. |
 
 ### 5.2 Workflow: Linux · Update web server
 
@@ -366,6 +416,8 @@ flowchart LR
 | 2 | Windows · Update | Installs the updates; reboots the host during the job when an update needs it. Pass `win_update_categories` as extra data on the node to narrow the categories. |
 | 3 | Approval | Timeout 3600 s; a timeout counts as a denial and follows the failure path. |
 | 4 | vCenter · Restore snapshot | On the approval's failure path. Node extra data: `restore_wait_port: 5985` and `restore_wait_regex: ''`, so the wait checks the WinRM port instead of the SSH banner; the restore succeeds only when the hosts answer on that port. |
+
+The workflow runs against the `Windows Clients` inventory ([3.6](#36-windows-hosts)): the snapshot and restore nodes take their hosts from it, so set **Limit** at launch to the hosts in scope.
 
 ### 5.5 Workflow: ESXi · Baseline
 
