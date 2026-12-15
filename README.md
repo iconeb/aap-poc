@@ -56,7 +56,7 @@ Contents:
 
 | # | Use case | What it shows | AAP object |
 | --- | --- | --- | --- |
-| a | Linux: update packages, reboot if needed, web server check before and after | dnf update; `needs-restarting -r` decides and the host reboots when the update requires it; httpd health check before and after | Workflow **Linux · Update web server** |
+| a | Linux: update packages, reboot if needed, web server check before and after | dnf update; `dnf needs-restarting -r` decides and the host reboots when the update requires it; httpd health check before and after | Workflow **Linux · Update web server** |
 | b | Linux: the same, with rollback | vCenter snapshot before the update, manual approval after the post-check, snapshot restore when the approval is denied | Workflow **Linux · Update w/ rollback** |
 | c | Windows: install updates over WinRM | `ansible.windows.win_updates`, reboots handled inside the job | Job template **Windows · Update** |
 | d | Windows: the same, with rollback | Snapshot, approval, snapshot restore — the restore waits for WinRM on port 5985, so it only succeeds when the hosts answer again | Workflow **Windows · Update w/ rollback** |
@@ -298,7 +298,7 @@ Every job template uses the project and the `ee-sat-vmware-win` execution enviro
 | httpd · Check | `playbooks/check_httpd.yaml` | Satellite | Machine | Asserts that httpd is installed, running and enabled, and expects HTTP 200 on the endpoint. Variables: `httpd_service`, `web_scheme`, `web_port`, `web_path`, `web_expected_status`, `web_timeout`. |
 | httpd · Stop | `playbooks/httpd_service.yaml` | Satellite | Machine | Extra var `httpd_state: stopped`. Standalone; no workflow uses it. |
 | httpd · Start | `playbooks/httpd_service.yaml` | Satellite | Machine | Extra var `httpd_state: started`. Standalone; no workflow uses it. |
-| Packages · Update | `playbooks/update_packages.yaml` | Satellite | Machine | Installs missing packages and updates installed ones; `ALL` upgrades every installed package. Reboots the host when `needs-restarting -r` requires it (`update_reboot`, default `true`). Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `packages` (list, or names separated by spaces, for example `openssl tmux` or `ALL`), `update_serial`. |
+| Packages · Update | `playbooks/update_packages.yaml` | Satellite | Machine | Installs missing packages and updates installed ones; `ALL` upgrades every installed package. Reboots the host when `dnf needs-restarting -r` requires it (`update_reboot`, default `true`). Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `packages` (list, or names separated by spaces, for example `openssl tmux` or `ALL`), `update_serial`. |
 | Windows · Update | `playbooks/update_packages_windows.yaml` | Satellite | Machine | Installs Windows updates over WinRM and reboots during the job when an update needs it. Batching with `update_serial` (see [5.6](#56-parallel-or-sequential-execution)). Prompts for extra variables: `win_update_categories` (comma-separated, default security and critical), `win_update_reboot`, `win_update_reboot_timeout`, `update_serial`. |
 | vCenter · Snapshot before update | `playbooks/snapshot_before_update.yaml` | Satellite | VMware vCenter | Takes the pre-update snapshot ([3.4](#34-vcenter)). Needs `vcenter_instance_uuid` per host. Extra vars: `snapshot_prefix` (default `pre-update`), `snapshot_quiesce` (default `false`). |
 | vCenter · Restore snapshot | `playbooks/restore_snapshot.yaml` | Satellite | VMware vCenter | Power off, revert to the pre-update snapshot, power on, wait for the service port. Uses the workflow artifact `pre_update_snapshots`; launched alone, the newest `<snapshot_prefix>-*` snapshot. Extra vars: `snapshot_prefix`, `restore_ssh_timeout` (default 600), `restore_wait_port` (default 22), `restore_wait_regex` (default `OpenSSH`; empty for a port-only check). |
@@ -401,6 +401,7 @@ Every host maintenance playbook targets `hosts: all`, so the **Limit** decides w
 | `... has no vcenter_instance_uuid` | The host has no VM information. See [Link vCenter VMs to inventory hosts](#link-vcenter-vms-to-inventory-hosts). |
 | Satellite sync returns too few or no hosts | The service account's organization and location scope, or a `host_filters` value that is too narrow. |
 | `ESXi · Baseline check` and `ESXi · Baseline apply` disagree after a run | Something else changed the service between the two jobs (manual change, DRS, another automation). Re-run **ESXi · Baseline check**. |
+| `Check whether the host must restart` fails during a package update | `dnf needs-restarting` did not answer cleanly: dnf-plugins-core is missing (it is standard on RHEL 9 and 10) or a repository error stopped dnf. The job output shows dnf's message. |
 
 More symptom tables: internal project notes, kept next to this repository.
 

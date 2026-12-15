@@ -11,7 +11,8 @@
   #   - ALL (any case) upgrades every installed package; may be combined with names.
   # Examples: -e '{"packages": ["openssl", "tmux"]}'   -e 'packages=ALL'
   # update_reboot: reboot with ansible.builtin.reboot when a dnf transaction
-  #   ran and 'needs-restarting -r' says the host must restart (RHEL 7+).
+  #   ran and 'dnf needs-restarting -r' says the host must restart
+  #   (dnf-plugins-core, standard on RHEL 9 and 10).
   # update_serial: hosts per batch. 0 (default) = every host in parallel, in
   #   one batch, as fast as the forks allow. 1 = one host at a time; a failed
   #   host stops the remaining hosts. N = batches of N hosts.
@@ -48,10 +49,17 @@
       when: package_list | length > 0
 
     - name: Check whether the host must restart to finish the update
-      ansible.builtin.command: needs-restarting -r
+      ansible.builtin.command: dnf -q needs-restarting -r
+      environment:
+        LC_ALL: C
       register: needs_restart
       changed_when: false
+      # dnf exits 0 when no restart is needed, and 1 with a "Reboot is
+      # required" message on stdout when it is. Any other result is a dnf
+      # error and must fail the job instead of looking like a reboot decision.
       failed_when: needs_restart.rc not in [0, 1]
+        or (needs_restart.rc == 1
+            and 'reboot' not in (needs_restart.stdout | lower))
       when: update_reboot | bool
         and (full_upgrade.changed | default(false)
              or package_install.changed | default(false))
