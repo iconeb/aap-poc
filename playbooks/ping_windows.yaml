@@ -1,0 +1,34 @@
+---
+# Test WinRM connectivity and administrative rights on the Windows hosts.
+# The inventory must set the connection variables, for example as host or
+# group variables in the Windows Clients inventory (README section 3.6):
+#   ansible_connection: winrm
+#   ansible_port: 5986                 # 5985 for plain HTTP WinRM
+#   ansible_winrm_transport: ntlm
+# Job template: EE ee-sat-vmware-win (has ansible.windows), Windows Clients
+# credential (WinRM user + password).
+- name: Test WinRM connectivity and admin rights
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Test WinRM connectivity
+      ansible.windows.win_ping:
+
+    - name: Get the administrative token state
+      ansible.windows.win_shell: |
+        $principal = [System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+      register: effective_admin
+      changed_when: false
+
+    - name: Confirm that tasks run with administrative rights
+      ansible.builtin.assert:
+        that:
+          - effective_admin.stdout | trim == "True"
+        success_msg: "WinRM works and the WinRM user has administrative rights."
+        fail_msg: >-
+          WinRM works, but the WinRM user has no administrative rights. Add
+          the account to the local Administrators group; for a local,
+          non-domain account also set LocalAccountTokenFilterPolicy
+          (README section 3.6).
