@@ -1,0 +1,123 @@
+---
+# Full read-only report of every ESXi host in the esxi.vmware_esxi_hosts.yml
+# inventory, read through vCenter. Needs the ee-sat-vmware-win EE
+# (vmware.vmware >= 2.12.0) and a VMware vCenter credential (VMWARE_HOST,
+# VMWARE_USER, VMWARE_PASSWORD, VMWARE_VALIDATE_CERTS). Makes no changes.
+#
+# Gathers, per host:
+#   - hardware (vendor/model/service tag/BIOS), CPU, memory, uptime
+#   - ESXi version/build, power/connection state, maintenance mode
+#   - datastores with capacity, free space and used % (disk usage)
+#   - VMkernel interfaces (device, IPv4, MAC, MTU)
+#   - vSAN node state, tags
+#   - every service (running state + startup policy)
+#
+# Set save_report=true to also dump the raw facts as JSON next to the
+# playbook (reports/<host>.json). In AAP the file lands inside the EE
+# container, so it is mainly useful when running from the CLI/awx CLI.
+- name: Full report of ESXi host state, storage and services
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    esxi_host_name: "{{ inventory_hostname }}"
+    save_report: false
+
+  tasks:
+    - name: Gather all ESXi host info (includes datastore usage)
+      vmware.vmware.esxi_info:
+        esxi_host_name: "{{ esxi_host_name }}"
+        gather_tags: true
+      register: _esxi_info
+
+    - name: Gather all services on the host
+      vmware.vmware.esxi_service_info:
+        esxi_host_name: "{{ esxi_host_name }}"
+      register: _esxi_services
+
+    - name: Show host report
+      vars:
+        _host: "{{ _esxi_info.hosts | first | default({}) }}"
+      ansible.builtin.debug:
+        msg: |
+          {{ esxi_host_name }} ({{ _host.datacenter | default('?') }} / {{ _host.cluster | default('?') }})
+            product      : {{ _host.product_name | default('?') }} {{ _host.product_version | default('?') }} build {{ _host.product_build | default('?') }}
+            hardware     : {{ _host.system_vendor | default('?') }} {{ _host.system_model | default('?') }} (s/n {{ _host.service_tag | default('?') }}, BIOS {{ _host.bios_version | default('?') }})
+            CPU          : {{ _host.cpu_model | default('?') }} - {{ _host.cpu_pkgs | default('?') }} pkg / {{ _host.cpu_cores | default('?') }} cores / {{ _host.cpu_threads | default('?') }} threads
+            memory       : total {{ _host.memory_total_mb | default(0) }} MB - free {{ _host.memory_free_mb | default(0) }} MB
+            uptime       : {{ ((_host.uptime | default(0)) / 86400) | round(2) }} days
+            state        : power={{ _host.power_state | default('?') }} conn={{ _host.connection_state | default('?') }} maintenance={{ _host.in_maintenance_mode | default('?') }}
+            status       : {{ _host.overall_status | default(_host.overallStatus | default('n/a')) }}
+            vSAN         : node_uuid={{ _host.vsan_node_uuid | default('n/a') }} health={{ _host.vsan_health | default('?') }}
+            management IP: {{ _host.all_ipv4_addresses | default([]) | join(', ') }}
+
+    - name: Show datastore usage (disk usage)
+      vars:
+        _host: "{{ _esxi_info.hosts | first | default({}) }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ds.name }}:
+          total={{ (ds.capacity / 1073741824) | round(2) }} GiB
+          free={{ (ds.free_space / 1073741824) | round(2) }} GiB
+          used={{ (((ds.capacity - ds.free_space) / ds.capacity * 100) | round(1)) }}%
+      loop: "{{ (_esxi_info.hosts | first | default({})).datastores | default([]) }}"
+      loop_control:
+        loop_var: ds
+
+    - name: Show VMkernel interfaces
+      vars:
+        _host: "{{ _esxi_info.hosts | first | default({}) }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ifc.device }}:
+          mac={{ ifc.macaddress | default('?') }}
+          mtu={{ ifc.mtu | default('?') }}
+          ipv4={{ ifc.ipv4.address | default('none') }}/{{ ifc.ipv4.netmask | default('?') }}
+      loop: "{{ (_esxi_info.hosts | first | default({})).interfaces | default([]) }}"
+      loop_control:
+        loop_var: ifc
+
+    - name: Show services (running state and startup policy)
+      ansible.builtin.debug:
+        msg: >-
+          {{ svc.key }}:
+          running={{ svc.running | default('?') }}
+          policy={{ svc.policy | default('?') }}
+      loop: "{{ _esxi_services.services | default([]) }}"
+      loop_control:
+        loop_var: svc
+
+    - name: Save raw facts as JSON
+      when: save_report | bool
+      ansible.builtin.copy:
+        content: >-
+          {{ {'host': (_esxi_info.hosts | first | default({})),
+              'services': _esxi_services.services | default([])} | to_nice_json }}
+        dest: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_esxi.json"
+        mode: "0600"
+
+- name: Compact summary of all hosts (storage focus)
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+  tasks:
+    - name: Print one line per host
+      vars:
+        _host: "{{ hostvars[item]._esxi_info.hosts | first | default({}) }}"
+        _ds_line: >-
+          {% for ds in _host.datastores | default([]) -%}
+          {{ ds.name }}={{ (((ds.capacity - ds.free_space) / ds.capacity * 100) | round(1)) }}%{% if not loop.last %} {% endif %}
+          {%- endfor %}
+      ansible.builtin.debug:
+        msg: >-
+          {{ item }}:
+          v={{ _host.product_version | default('?') }}
+          mem_free={{ _host.memory_free_mb | default('?') }}/{{ _host.memory_total_mb | default('?') }}MB
+          maint={{ _host.in_maintenance_mode | default('?') }}
+          datastore_use: {{ _ds_line | trim if _ds_line | trim else 'n/a' }}
+      run_once: true
+      loop: "{{ ansible_play_hosts }}"

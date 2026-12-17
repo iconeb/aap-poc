@@ -2,10 +2,10 @@
 # Create the AAP job templates and workflow job templates for the demo.
 #
 # What it creates (idempotently, state: present — safe to re-run):
-#   - 14 job templates, all on the ee-sat-vmware-win execution environment:
+#   - 15 job templates, all on the ee-sat-vmware-win execution environment:
 #     Satellite host maintenance, Windows ping and updates over WinRM,
-#     vCenter snapshot/restore, ESXi report/baseline, Insights enable and
-#     report.
+#     vCenter snapshot/restore, ESXi report/full report/baseline, Insights
+#     enable and report.
 #   - 4 workflow job templates: simple Linux update, Linux update with
 #     snapshot rollback, Windows update with snapshot rollback, ESXi baseline.
 #   The vCenter VM lifecycle playbooks (check.yml, create_vm.yaml, snapshot.yml,
@@ -215,6 +215,18 @@
         inventory: "{{ inventory_esxi }}"
         credentials: "{{ [vcenter_credential] }}"
         job_type: run
+
+      - name: ESXi · Full report
+        description: >-
+          Report all ESXi host facts (hardware, storage and datastore usage,
+          networks, services) through vCenter; set save_report=true at launch
+          to also dump the raw facts as JSON; makes no changes
+        playbook: playbooks/esxi_all_info.yaml
+        inventory: "{{ inventory_esxi }}"
+        credentials: "{{ [vcenter_credential] }}"
+        job_type: run
+        ask_variables_on_launch: true
+        ask_limit_on_launch: true
 
       - name: ESXi · Baseline check
         description: Check mode report of which ESXi hosts would change against the service baseline
