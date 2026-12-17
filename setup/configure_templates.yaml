@@ -183,6 +183,7 @@
         ask_variables_on_launch: true
         ask_inventory_on_launch: true
         ask_limit_on_launch: true
+        ask_verbosity_on_launch: true
         survey: "{{ survey_win_categories }}"
 
       - name: vCenter · Snapshot before update
@@ -292,6 +293,7 @@
         ask_variables_on_launch: "{{ item.ask_variables_on_launch | default(false) }}"
         ask_inventory_on_launch: "{{ item.ask_inventory_on_launch | default(false) }}"
         ask_limit_on_launch: "{{ item.ask_limit_on_launch | default(false) }}"
+        ask_verbosity_on_launch: "{{ item.ask_verbosity_on_launch | default(false) }}"
         survey_enabled: "{{ item.survey is defined }}"
         survey_spec: "{{ item.survey | default(omit) }}"
         state: present

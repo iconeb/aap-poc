@@ -12,6 +12,8 @@
 #   win_update_reboot      reboot during the job when an update needs it
 #                          (default true)
 #   win_update_reboot_timeout  seconds to wait for each reboot (default 3600)
+#   win_update_log_path      path on the host where the module writes its
+#                            Windows Update log (default under C:\Windows\Temp)
 #   update_serial          hosts per batch: 0 (default) = all hosts in
 #                          parallel, 1 = one host at a time (a failed host
 #                          stops the remaining hosts), N = batches of N
@@ -25,6 +27,7 @@
     win_update_categories: "SecurityUpdates, CriticalUpdates"
     win_update_reboot: true
     win_update_reboot_timeout: 3600
+    win_update_log_path: 'C:\Windows\Temp\ansible-win-updates.log'
     update_serial: 0
 
   tasks:
@@ -40,6 +43,7 @@
         category_names: "{{ win_update_category_list }}"
         reboot: "{{ win_update_reboot | bool }}"
         reboot_timeout: "{{ win_update_reboot_timeout | int }}"
+        log_path: "{{ win_update_log_path }}"
       register: win_update_result
 
     - name: Report the update result
@@ -50,3 +54,19 @@
           failed={{ win_update_result.failed_update_count | default(0) }}
           rebooted={{ win_update_result.rebooted | default(false) }}
           reboot_required={{ win_update_result.reboot_required | default(false) }}
+          log={{ win_update_log_path }}
+
+    - name: Report each update
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'installed' if item.value.installed | default(false) else 'NOT installed' }}
+          kb={{ item.value.kb | default([]) | join(',') or '-' }}
+          | {{ item.value.title }}
+          {{ ('failure_hresult=' ~ (item.value.failure_hresult_code | int))
+             if item.value.failure_hresult_code is defined else '' }}
+      loop: "{{ win_update_result.updates | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - win_update_result.updates is defined
+        - win_update_result.updates | length > 0
